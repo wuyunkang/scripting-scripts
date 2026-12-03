@@ -1462,6 +1462,26 @@ type ColorWithGradientOrOpacity = {
     gradient?: never;
     opacity?: never;
 };
+/**
+ * A color style with an HDR exposure adjustment or content headroom.
+ * In app views on iOS 26 and later, exposure is applied before explicit headroom.
+ * On earlier systems the base color and any opacity or standard gradient are used.
+ */
+type HDRColorStyle = {
+    color: Color;
+    /** Multiplies the style's opacity. */
+    opacity?: number;
+    /** Uses the standard gradient for the resulting color. */
+    gradient?: true;
+    /** Exposure adjustment in stops. Each positive stop doubles the linear-light value. */
+    exposureAdjust?: number | undefined;
+    /** Content headroom as a linear ratio of at least 1. Use null to clear the annotation. */
+    headroom?: number | null | undefined;
+} & ({
+    exposureAdjust: number;
+} | {
+    headroom: number | null;
+});
 
 type GradientStop$1 = {
     color: Color;
@@ -1558,7 +1578,7 @@ type MeshGradient = {
     smoothsColors?: boolean;
 };
 
-type ShapeStyle = Material | Color | Gradient | LinearGradient | RadialGradient | AngularGradient | MeshGradient | ColorWithGradientOrOpacity;
+type ShapeStyle = Material | Color | Gradient | LinearGradient | RadialGradient | AngularGradient | MeshGradient | ColorWithGradientOrOpacity | HDRColorStyle;
 /**
  * The DynamicShapeStyle type allows you to define two distinct styles for a shape—one for light mode and another for dark mode. The system automatically applies the appropriate style based on the current color scheme (light or dark) of the user’s device.
  */
@@ -3896,7 +3916,20 @@ type ModalPresentationViewProps = {
     presentationSizing?: PresentationSizing;
 };
 
+type ColorEffectOptions = {
+    shader: Shader;
+    isEnabled?: boolean;
+};
+type SamplingEffectOptions = ColorEffectOptions & {
+    maxSampleOffset: Size;
+};
 type TransformAndEffectProps = {
+    /** Applies a SwiftUI shader to the color of each pixel. */
+    colorEffect?: ColorEffectOptions;
+    /** Applies a SwiftUI shader that samples the rasterized view. */
+    layerEffect?: SamplingEffectOptions;
+    /** Applies a SwiftUI shader that changes the sampled coordinates. */
+    distortionEffect?: SamplingEffectOptions;
     /**
      * Override the default accent color for this view with a given styling. Unlike an app’s accent color, which can be overridden by user preference, tint is always respected and should be used as a way to provide additional meaning to the control.
      */
@@ -5673,6 +5706,9 @@ declare class ViewModifiers {
     contrast(value: CommonViewProps["contrast"]): this;
     saturation(value: CommonViewProps["saturation"]): this;
     grayscale(value: CommonViewProps["grayscale"]): this;
+    colorEffect(value: CommonViewProps["colorEffect"]): this;
+    layerEffect(value: CommonViewProps["layerEffect"]): this;
+    distortionEffect(value: CommonViewProps["distortionEffect"]): this;
     luminanceToAlpha(value: CommonViewProps["luminanceToAlpha"]): this;
     colorMultiply(value: CommonViewProps["colorMultiply"]): this;
     blendMode(value: CommonViewProps["blendMode"]): this;
@@ -8063,6 +8099,20 @@ type LivePhotoViewProps = {
 };
 declare const LivePhotoView: FunctionComponent<LivePhotoViewProps>;
 
+type LiveTextViewProps = CommonViewProps & {
+    image: UIImage;
+    /** Recognition languages in priority order. Omit or pass an empty list for the system default. */
+    locales?: readonly string[];
+    /** Defaults to text selection. Choose textAndDataDetectors for system actions on links, numbers, and codes. */
+    interaction?: 'textSelection' | 'textAndDataDetectors';
+    /** Reports selected text. An empty string means the selection on the current image cleared. */
+    onSelectionChange?: (text: string) => void;
+    /** Reports a stable error code when Live Text cannot be enabled. The image remains visible. */
+    onError?: (code: string) => void;
+};
+/** Displays an aspect-fit image with native Live Text in a foreground app script. */
+declare const LiveTextView: FunctionComponent<LiveTextViewProps>;
+
 type ListProps = {
     selection?: Observable<string | null> | Observable<string[]>;
     children?: (VirtualNode | boolean | undefined | null | (VirtualNode | undefined | null | boolean)[])[] | VirtualNode | null | boolean;
@@ -8598,9 +8648,16 @@ type MarkdownProps = {
      */
     useDefaultHighlighterTheme?: boolean;
     /**
-     * Whether the markdown view is scrollable, defaults to `true`.
+     * Whether code blocks scroll horizontally. Defaults to `true`.
      */
     scrollable?: boolean;
+    /**
+     * Whether tables can scroll horizontally. Defaults to `true`.
+     * Long cell text wraps within an adaptive width; wider tables scroll.
+     * Set to `false` to fit all columns to the available width without horizontal scrolling.
+     * Independent of code-block `scrollable`.
+     */
+    tableScrollable?: boolean;
 };
 /**
  * Display a view by markdown text.
@@ -10035,76 +10092,43 @@ type VideoPlaybackViewProps = {
 /** Controls-free native video output. A native controller supports one mounted surface. */
 declare const VideoPlaybackView: FunctionComponent<VideoPlaybackViewProps>;
 
-interface VideoPlaybackQueueItem {
-    id: string;
-    source: string;
+type VideoPlaybackPlayerProps = VideoPlaybackViewProps & CommonViewProps & {
     title?: string;
-    options?: VideoPlaybackOpenOptions;
-}
-interface VideoPlaybackHistoryEntry {
-    id: string;
-    position: number;
-    duration: number | null;
-    completed: boolean;
-}
-/** Script-owned playlist and resume history. Persist exportHistory() with your preferred storage. */
-declare class VideoPlaybackQueue {
-    readonly controller: VideoPlaybackController;
-    private itemsValue;
-    private history;
-    private unsubscribe;
-    private epoch;
-    private closed;
-    private preloadEpoch;
-    private preloaded?;
-    cache?: VideoPlaybackCacheStore;
-    private indexValue;
-    autoAdvance: boolean;
-    repeat: 'none' | 'all' | 'one';
-    onError?: (error: unknown) => void;
-    onChange?: () => void;
-    constructor(controller: VideoPlaybackController, items?: readonly VideoPlaybackQueueItem[]);
-    get items(): {
-        id: string;
-        source: string;
-        title?: string;
-        options?: VideoPlaybackOpenOptions;
-    }[];
-    get index(): number;
-    get current(): Readonly<VideoPlaybackQueueItem> | undefined;
-    private validate;
-    private cacheable;
-    private check;
-    private record;
-    replace(items: readonly VideoPlaybackQueueItem[]): Promise<void>;
-    select(index: number, options?: {
-        autoplay?: boolean;
-        resume?: boolean;
-    }): Promise<void>;
-    /** Prepare the next item without opening a decoder or changing playback. Set cache first. */
-    preloadNext(): Promise<boolean>;
-    private advance;
-    next(): Promise<boolean>;
-    previous(): Promise<boolean>;
-    exportHistory(): VideoPlaybackHistoryEntry[];
-    importHistory(entries: readonly VideoPlaybackHistoryEntry[]): void;
-    /** Removes listeners. The caller retains ownership of the playback controller. */
-    dispose(): void;
-}
-
-interface VideoPlaybackControlsProps {
-    controller: VideoPlaybackController;
     queue?: VideoPlaybackQueue;
     language?: 'en' | 'zh';
     onError?: (error: unknown) => void;
-}
-/** Optional script UI. The caller owns the controller and its audio-session setup. */
-declare function VideoPlaybackControls({ controller, queue, language, onError }: VideoPlaybackControlsProps): JSX.Element;
+    /** Seconds until playing controls hide. Defaults to 3; zero keeps them visible. */
+    autoHideDelay?: number;
+    showFullscreenButton?: boolean;
+    onFullscreenChange?: (fullscreen: boolean) => void;
+    /** Additional views beside the title and at the end of the bottom toolbar. */
+    topTrailing?: VirtualNode;
+    bottomTrailing?: VirtualNode;
+};
+/** Video output with optional, replaceable script UI. The caller owns the controller and audio session. */
+declare function VideoPlaybackPlayer({ controller, queue, title, language, onError, autoHideDelay, showFullscreenButton, onFullscreenChange, topTrailing, bottomTrailing, gestures, videoGravity, rotation, mirrored, zoom, ...viewProps }: VideoPlaybackPlayerProps): JSX.Element;
 
+type RealityViewProps = {
+    renderer: RealityKit.Renderer;
+};
+/** Displays a RealityKit scene in the foreground App. */
+declare const RealityView: FunctionComponent<RealityViewProps>;
+
+type StreamClosure = {
+    state: 'closed';
+} | {
+    state: 'errored';
+    error: unknown;
+};
+type ClosureObserver = (closure: StreamClosure) => void;
+/** @internal */
+declare const observeStreamClosure: unique symbol;
 type UnderlyingSource<R> = {
     start?: (controller: ReadableStreamDefaultController<R>) => void | Promise<void>;
     pull?: (controller: ReadableStreamDefaultController<R>) => void | Promise<void>;
     cancel?: (reason?: any) => void | Promise<void>;
+    /** @internal Subscribe to the mapped source only while observing closure. */
+    [observeStreamClosure]?: (controller: ReadableStreamDefaultController<R>) => (() => void) | undefined;
 };
 /**
  * The `ReadableStreamDefaultController` interface represents a controller allowing control of a `ReadableStream`'s state and internal queue.
@@ -10112,6 +10136,7 @@ type UnderlyingSource<R> = {
  * `ReadableStreamDefaultController` instances are created automatically during `ReadableStream` construction.
  */
 declare class ReadableStreamDefaultController<R> {
+    private readonly observeSourceClose?;
     private queue;
     private pullAlgorithm;
     private cancelAlgorithm;
@@ -10119,10 +10144,12 @@ declare class ReadableStreamDefaultController<R> {
     private errorSignaled;
     private _errorReason;
     private pulling;
+    private closureObservers?;
+    private stopObservingSource?;
     /**
      * @internal
      */
-    constructor(pullAlgorithm?: (controller: ReadableStreamDefaultController<R>) => void | Promise<void>, cancelAlgorithm?: (reason: any) => void | Promise<void>);
+    constructor(pullAlgorithm?: (controller: ReadableStreamDefaultController<R>) => void | Promise<void>, cancelAlgorithm?: (reason: any) => void | Promise<void>, observeSourceClose?: UnderlyingSource<R>[typeof observeStreamClosure]);
     /**
      * Enqueues a given chunk in the associated stream.
      * @param chunk The chunk to enqueue.
@@ -10137,6 +10164,10 @@ declare class ReadableStreamDefaultController<R> {
      * @param e The error you want future interactions to fail with.
      */
     error(e: any): void;
+    private get closure();
+    /** @internal */
+    [observeStreamClosure](observer: ClosureObserver): (() => void) | undefined;
+    private publishClosure;
     /**
      * Returns the desired size required to fill the stream's internal queue.
      */
@@ -10195,6 +10226,8 @@ declare class ReadableStream<R> {
      * @param underlyingSource An object containing methods and properties that define how the constructed stream instance will behave.
      */
     constructor(underlyingSource?: UnderlyingSource<R>);
+    /** @internal Observe a terminal state without locking or pulling the stream. */
+    [observeStreamClosure](observer: ClosureObserver): (() => void) | undefined;
     [Symbol.asyncIterator](): AsyncIterableIterator<R>;
     /**
      * The `locked` read-only property of the `ReadableStream` interface returns whether or not the readable stream is locked to a reader.
@@ -10221,7 +10254,10 @@ declare class ReadableStream<R> {
  */
 declare class ReadableStreamDefaultReader<R> {
     private controller;
-    private releaseLockCallback;
+    private releaseLockCallback?;
+    private closedPromise?;
+    private rejectClosedOnRelease?;
+    private pendingReads?;
     /**
      * @internal
      */
@@ -10243,9 +10279,13 @@ declare class ReadableStreamDefaultReader<R> {
      *   - If the stream becomes errored, the promise will be rejected with the relevant error.
      */
     read(): Promise<{
-        value: R | undefined;
-        done: boolean;
+        value: R;
+        done: false;
+    } | {
+        value: undefined;
+        done: true;
     }>;
+    private waitForData;
     /**
      * The `releaseLock()` method of the `ReadableStreamDefaultReader` interface releases the reader's lock on the stream.
      */
@@ -11261,6 +11301,12 @@ type LiveActivityUIProps = {
      */
     content: VirtualNode;
     /**
+     * Optional compact layout for Apple Watch Smart Stack (watchOS 11+, paired with iOS 18+)
+     * and other surfaces that use the small activity family, such as CarPlay.
+     * Defaults to content when omitted.
+     */
+    small?: VirtualNode;
+    /**
      * The view for the compact leading presentation of the Live Activity.
      */
     compactLeading: VirtualNode;
@@ -11347,6 +11393,11 @@ type LiveActivityEndOptions = LiveActivityOptions & {
      */
     dismissTimeInterval?: DurationInSeconds;
 };
+type LiveActivityEndAllOptions = LiveActivityEndOptions & {
+    /** Only end activities the host can attribute to this installed script. */
+    scope?: "currentScript";
+};
+type LiveActivityDismissalResult = "dismissed" | "timedOut" | "unknown";
 
 declare function LiveActivityUI(props: LiveActivityUIProps): JSX.Element;
 declare function LiveActivityUIExpandedLeading(props: LiveActivityUIExpandedViewProps): JSX.Element;
@@ -11458,6 +11509,10 @@ declare class LiveActivity<T> {
      * Get the current state of the target Live Activity in its life cycle.
      */
     static getActivityState(activityId: string): Promise<LiveActivityState | null>;
+    /** Wait for ActivityKit to confirm removal of a known activity owned by this script. */
+    static waitForDismissal(activityId: string, options?: {
+        timeoutMs?: number;
+    }): Promise<LiveActivityDismissalResult>;
     /**
      * An array of the Scripting app’s current Live Activities.
      */
@@ -11471,7 +11526,7 @@ declare class LiveActivity<T> {
      * @param options
      * @returns A boolean value that indicates whether the action was successfull.
      */
-    static endAllActivities(options?: LiveActivityEndOptions): Promise<boolean>;
+    static endAllActivities(options?: LiveActivityEndAllOptions): Promise<boolean>;
 }
 
 /**
@@ -11717,6 +11772,14 @@ declare namespace Navigation {
     function present<T = any>(options: VirtualNode | {
         element: VirtualNode;
         modalPresentationStyle?: ModalPresentationStyle;
+        /**
+         * Prevents interactive dismissal of this modal presentation. Defaults to false.
+         * Also blocks modal edge-back and its VoiceOver escape action.
+         * False does not override interactiveDismissDisabled. Provide an accessible
+         * Close button using useDismiss(), which still closes the page.
+         * Does not prevent closing an independent script window.
+         */
+        isModalInPresentation?: boolean;
         /**
          * Left-edge rightward swipe behavior for fullScreen / overFullScreen.
          * Defaults to disabled; other presentation styles ignore this option.
@@ -12360,10 +12423,10 @@ type ScriptMetadata = {
 };
 /**
  * Identifiers for the device capabilities that can be granted to a script or skill
- * on a per-script basis (see `Script.requestAccess`). These are gated only when the
- * "Require Per-Script Permission" setting is enabled.
+ * on a per-script basis (see `Script.requestAccess`). These follow their API-specific access rules.
+ * VPN management methods do not request script permission.
  */
-type ScriptingApi = "calendar" | "reminders" | "alarms" | "contacts" | "location" | "homeKit" | "photos" | "health" | "clipboard" | "fileSystem" | "screenCapture" | "audioEngine" | "localDevVPN" | "vpn";
+type ScriptingApi = "scriptingAgent" | "scriptingAgentHistory" | "scriptingAgentSkills" | "scriptingAgentRun" | "calendar" | "reminders" | "alarms" | "contacts" | "location" | "homeKit" | "photos" | "health" | "clipboard" | "fileSystem" | "screenCapture" | "audioEngine" | "localDevVPN" | "vpn";
 /**
  * Access information about the script, and provides convenient methods to control the scripts.
  *
@@ -12567,6 +12630,8 @@ declare namespace Script {
      * **Caution**: Make sure to call `Script.exit()` in the script to avoid memory leaks.
      *
      * @param options
+     * JavaScript targets start in a new instance. Users can allow this launch, save an allow or block decision for this caller and target, or run without script permissions.
+     * An allowed launch can use the target's allowed script permissions and request undecided permissions. A blocked call rejects with code SCRIPT_INVOCATION_BLOCKED.
      * @param options.name Name of the script
      * @param options.queryParameters Params passed to the script, you can access by `Script.queryParameters`.
      * @param options.singleMode If `true`, only one instance of the script can be run at the same time, so other script instances will be terminated. Defaults to `false`.
@@ -12643,6 +12708,12 @@ declare namespace Script {
      * @returns A function that can be used to remove the event listener.
      */
     function onMinimize(callback: () => void): () => void;
+    /**
+     * Observes an uncaught JavaScript exception reported by the runtime in an ordinary App script.
+     * The callback receives the original thrown value synchronously before the script exits.
+     * @returns A function that removes the listener.
+     */
+    function onError(callback: (error: unknown) => void): () => void;
     /**
      * The event details of the resume event.
      * The details include the parameters passed to the script when it was resumed, you can determine whether the script was run by a shortcut action or share sheet and so on.
@@ -12924,6 +12995,12 @@ declare namespace Widget {
 
 declare const Device: typeof globalThis.Device;
 
+declare const VideoPlaybackQueue$1: typeof globalThis.VideoPlaybackQueue;
+type VideoPlaybackQueue$1 = InstanceType<typeof VideoPlaybackQueue$1>;
+
+type VideoPlaybackQueueItem = InstanceType<typeof VideoPlaybackQueue$1>['items'][number];
+type VideoPlaybackHistoryEntry = ReturnType<VideoPlaybackQueue$1['exportHistory']>[number];
+
 declare global {
     namespace JSX {
         interface Element extends VirtualNode {
@@ -12936,4 +13013,4 @@ declare global {
     }
 }
 
-export { type AVLayerVideoGravity, AVPlayerView, type AVPlayerViewProps, AbortController, AbortEvent, type AbortEventListener, AbortSignal, type AccessibilityAction, type AccessibilityChildBehavior, type AccessibilityHeadingLevel, type AccessibilityRotor, type AccessibilityRotorEntry, type AccessibilityRotorTarget, type AccessibilityTrait, AccessoryWidgetBackground, type AdaptableTabBarPlacement, type AgentResponse, type AgentResponseState, AirPlayRoutePicker, type AirPlayRoutePickerProps, AlarmLiveActivity, type AlarmLiveActivityAction, type AlarmLiveActivityCountdownState, type AlarmLiveActivityMode, type AlarmLiveActivityPausedState, type AlarmLiveActivityPresentation, type AlarmLiveActivityPresentationButton, type AlarmLiveActivitySchedule, type AlarmLiveActivityState, type AlarmLiveActivityUIBuilder, type Alignment, type Angle, type AngleValue, type AngularGradient, AnimatedFrames, type AnimatedFramesProps, AnimatedGif, type AnimatedGifProps, AnimatedImage, type AnimatedImageProps, Annotation, type AnnotationOverflowResolution, type AnnotationOverflowResolutionStrategy, type AnnotationPosition, type AnnotationProps, AppEventListenerManager, AppEvents, type AppIntent, type AppIntentFactory, AppIntentManager, type AppIntentPerform, AppIntentProtocol, AreaChart, AreaPlot, type AreaPlotProps, AreaStackChart, ArrangementView, type ArrangementViewProps, AudioUnitView, type AudioUnitViewProps, type Axis, type AxisGridLineConfig, type AxisLabelFormat, type AxisMarkOrientation, type AxisMarkPosition, type AxisMarkPreset, type AxisMarkValues, type AxisMarksConfig, type AxisSet, type AxisTickConfig, type AxisValueLabelCollisionResolution, type AxisValueLabelConfig, type BadgeProminence, Bar1DChart, BarChart, type BarChartProps, BarGanttChart, type BarGanttChartProps, BarStackChart, type BlendMode, Blob, Button, type ButtonBorderShape, type ButtonProps, type ButtonRole, type ButtonStyle, type CalendarComponent, type CameraCaptureEvent, type CameraCaptureProps, type CameraControlAsset, type CameraControlParameter, CancelError, type CancelEventListener, CancelToken, type CancelTokenHook, Canvas, CanvasGradient, type CanvasImageSource, CanvasPattern, type CanvasProps, CanvasRenderingContext, type CanvasSize, Capsule, CaptureVideoPreviewView, type CaptureVideoPreviewViewProps, Chart, type ChartAxisScaleType, type ChartDateRangeSelection, ChartGesture, type ChartGestureProps, type ChartInterpolationMethod, type ChartMarkProps, type ChartMarkStackingMethod, type ChartNumberRangeSelection, type ChartNumberSelection, ChartOverlay, type ChartOverlayProps, ChartPlotProxy, ChartPlotStyle, type ChartPlotStyleProps, type ChartProxy, type ChartRangeSelection, type ChartScrollPosition, type ChartScrollTargetBehavior, type ChartSelection, type ChartStringRangeSelection, type ChartStringSelection, type ChartSymbolShape, Circle, type ClockHandRotationEffectPeriod, type ClosedRange, type Color, ColorPicker, type ColorPickerProps, type ColorRenderingMode, type ColorScheme, type ColorSchemeContrast, type ColorStringHSL, type ColorStringHSLA, type ColorStringHex, type ColorStringRGB, type ColorStringRGBA, type ColorWithGradientOrOpacity, type CommonViewProps, type ComponentCallback, type ComponentEffect, type ComponentEffectEvent, type ComponentMemo, type ComponentProps, ConcentricRectangle, type ConcentricRectangleProps, type ConcentricRectangleShape, type Consumer, type ConsumerProps, type ContentAvailableViewProps, type ContentAvailableViewWithLabelProps, type ContentAvailableViewWithTitleProps, type ContentMarginPlacement, type ContentMode, type ContentShapeKinds, type ContentTransition, ContentUnavailableView, type Context, ControlGroup, type ControlGroupProps, type ControlGroupStyle, type ControlSize, ControlWidget, ControlWidgetButton, type ControlWidgetButtonProps, type ControlWidgetLabel, ControlWidgetToggle, type ControlWidgetToggleProps, type Cookie, CustomShape, type CustomShapeProps, DateIntervalLabel, type DateIntervalLabelProps, DateLabel, type DateLabelProps, DatePicker, type DatePickerComponents, type DatePickerProps, type DatePickerStyle, DateRangeLabel, type DateRangeLabelProps, DefaultToolbarItem, type DefaultToolbarItemProps, Device, type DeviceHingeContext, DirectoryBrowserView, type DirectoryBrowserViewProps, DisclosureGroup, type DisclosureGroupProps, type DiscreteSymbolEffect, type Dispatch, Divider, DonutChart, DragGesture, type DragGestureDetails, type DragGestureOptions, type DurationInMilliseconds, type DynamicImageSource, type DynamicShapeStyle, type DynamicTypeSize, type Edge, type EdgeCornerStyle, type EdgeInsets, type EdgeSet, type EdgeSetOption, EditButton, Editor, type EditorProps, type EffectDestructor, type EffectSetup, Ellipse, EmptyView, type EnvironmentValues, EnvironmentValuesReader, type EnvironmentValuesReaderProps, ExternalDisplayContent, type ExternalDisplayContentProps, type FileImageProps, FlowLayout, type FlowLayoutProps, type FoldableProps, type Font, type FontDesign, type FontWeight, type FontWidth, ForEach, type ForEachComponent, type ForEachDeprecatedProps, type ForEachProps, Form, type FormBinaryData, FormData, type FormProps, type FormStyle, type FunctionComponent, Gauge, type GaugeProps, type GaugeStyle, type GeometryCoordinateSpace, type GeometryProxy, GeometryReader, type GeometryReaderProps, type Gesture, GestureInfo, type GestureInputKind, type GestureInputKinds, GlassEffectContainer, type GlassEffectContainerProps, type GlobalCompositeOperation, type Gradient, type GradientStop$1 as GradientStop, Grid, type GridItem, type GridProps, GridRow, type GridRowProps, type GridSize, Group, GroupBox, type GroupBoxProps, type GroupProps, HStack, type HStackProps, Headers, type HeadersInit, HeatMapChart, type HingeChangeAction, type HorizontalAlignment, type HorizontalEdge, type HorizontalEdgeSet, type HoverEffect, type IdProps, Image, type ImageInterpolation, type ImageProps, type ImageRenderOptions, ImageRenderer, type ImageRenderingBehaviorProps, type ImageRenderingMode, type ImageResizable, type ImageResizingMode, type ImageScale, type IndexViewStyle, Intent, IntentAttributedTextValue, IntentFileURLValue, IntentFileValue, IntentImageValue, IntentJsonValue, IntentRequestConfirmationValue, IntentSnippetIntentValue, IntentTextValue, IntentURLValue, IntentValue, IntentViewValue, type InternalWidgetRender, type KeyboardType, type KeywordPoint, type KeywordsColor, Label, type LabelProps, type LabelStyle, LabeledContent, type LabeledContentProps, type LayoutDirection, type LayoutDirectionBehavior, LazyHGrid, type LazyHGridProps, LazyHStack, type LazyHStackProps, LazyVGrid, type LazyVGridProps, LazyVStack, type LazyVStackProps, LineCategoryChart, LineChart, LinePlot, type LinePlotFunctionProps, type LinePlotParametricProps, type LineStylePattern, type LinearGradient, Link, type LinkProps, List, type ListProps, type ListSectionSpacing, type ListStyle, LiveActivity, type LiveActivityActivitiesEnabledListener, type LiveActivityActivityUpdateListener, type LiveActivityDetail, type LiveActivityDynamicIslandMargins, type LiveActivityDynamicIslandMode, type LiveActivityEndOptions, type LiveActivityOptions, type LiveActivityState, LiveActivityUI, type LiveActivityUIBuilder, LiveActivityUIExpandedBottom, LiveActivityUIExpandedCenter, LiveActivityUIExpandedLeading, LiveActivityUIExpandedTrailing, type LiveActivityUIExpandedViewProps, type LiveActivityUIProps, type LiveActivityUpdateOptions, LivePhotoView, type LivePhotoViewProps, LongPressGesture, type LongPressGestureOptions, LookAroundPreview, type LookAroundPreviewProps, MagnifyGesture, type MagnifyGestureValue, Map, type MapAnnotationLabelVisibility, MapCircle, type MapCircleProps, MapCompass, type MapCoordinate, type MapCoordinateSpace, MapPitchToggle, type MapPointOfInterestCategory, type MapPointsOfInterestSpec, MapPolygon, type MapPolygonProps, MapPolyline, type MapPolylineProps, type MapProps, type MapProxy, MapReader, type MapReaderProps, type MapRegion, MapScaleView, type MapSelectionAccessoryStyle, type MapSelectionValue, type MapStrokeStyle, type MapStyleSpec, MapUserLocationButton, type MarkDimension, Markdown, type MarkdownProps, Marker, type MarkerByCoordinateProps, type MarkerByItemProps, type MarkerProps, type MatchedGeometryProperties, type Material, Menu, type MenuProps, type MenuStyle, type MeshGradient, type ModalPresentation, type ModalPresentationStyle, MultiColumnsPicker, type MultiColumnsPickerProps, MultiPicker, type MutableRefObject, NamespaceReader, type NamespaceReaderProps, Navigation, type NavigationBarTitleDisplayMode, NavigationDestination, type NavigationDestinationProps, NavigationLink, type NavigationLinkProps, NavigationSplitView, type NavigationSplitViewColumn, type NavigationSplitViewProps, type NavigationSplitViewStyle, type NavigationSplitViewVisibility, NavigationStack, type NavigationStackProps, type NavigationSwipeBackBehavior, type NetworkImageProps, type NormalProgressViewProps, Notification, type NotificationAction, type NotificationInfo, type NotificationInterruptionLevel, type NotificationRequest, type PIPStatus, type ParagraphStyle, Path, Path2D, type PathAffineTransform, PathShape, type PathShapeProps, type PathShapeValue, Picker, type PickerProps, type PickerStyle, type PickerValue, PieChart, type PinnedScrollViews, type Point, Point1DChart, PointCategoryChart, PointChart, type PopoverPresentation, type PresentationAdaptation, type PresentationBackgroundInteraction, type PresentationContentInteraction, type PresentationDetent, type PresentationSizing, ProgressView, type ProgressViewProps, type ProgressViewStyle, type Prominence, type Provider, type ProviderProps, QRImage, type QRImageProps, type RadialGradient, RangeAreaChart, ReadableStream, ReadableStreamDefaultController, ReadableStreamDefaultReader, type Rect, RectAreaChart, RectChart, type RectCornerRadii, type RectWithCornerRadii, type RectWithCornerRadius, type RectWithCornerSize, Rectangle, type RedirectRequest, type Reducer, type ReducerAction, type ReducerState, type RefObject, type RemoteActivityEnd, type RemoteActivityStart, type RemoteActivityTargetQuery, type RemoteActivityUpdate, type RemoteBatchResult, type RemoteCapabilities, type RemoteJSON, type RemoteOperation, RemotePush, type RemoteSnapshot, type RemoteStartPreparation, type RemoteStartTarget, type RemoteStateSchema, type RemoteStateUpdate, type RemoteTarget, type RemoteTargetDetails, type RemoteUpdateLimits, type RemoteUpdateReceipt, type RemoteWidgetSelector, type RenderNode, ReorderableForEach, type ReorderableForEachComponent, type ReorderableForEachProps, Request, type RequestInit, type ReservedRegion, type ReservedRegionKind, type ReservedRegionQuery, type ReservedRegionQueryOptions, Response, type ResponseInit, RotateGesture, type RotateGestureValue, type RoundedCornerStyle, RoundedRectangle, type RoundedRectangleProps, RuleChart, RuleLineForLabelChart, RuleLineForValueChart, SVG, type SVGCodeSourceProps, type SVGFilePathSourceProps, type SVGProps, type SVGURLSourceProps, type SafeAreaRegions, SampleBufferView, type SampleBufferViewProps, type ScenePhase, ScreenshotMaker, Script, type ScriptCaller, type ScriptDeveloper, type ScriptEnvironment, type ScriptInvocation, type ScriptInvocationSource, type ScriptMetadata, type ScriptingApi, type ScriptingDeviceInfo, type ScrollBounceBehavior, type ScrollDismissesKeyboardMode, type ScrollGeometry, type ScrollGeometryChangeOptions, type ScrollGeometryValues, type ScrollPhase, type ScrollPhaseChangeContext, type ScrollScrollIndicatorVisibility, type ScrollTargetBehavior, ScrollView, type ScrollViewProps, type ScrollViewProxy, ScrollViewReader, type ScrollViewReaderProps, type ScrollVisibilityChangeOptions, type SearchFieldPlacement, type SearchSuggestionsPlacementSet, Section, type SectionProps, SecureField, type SecureFieldProps, type SensoryFeedback, type SetStateAction, type Shape, type ShapeProps, type ShapeStyle, type ShortcutFileURLParameter, type ShortcutJsonParameter, type ShortcutParameter, type ShortcutTextParameter, type Size, Slider, type SliderProps, type SliderWithLabelProps, type SliderWithRangeValueLabelsProps, type SliderWithTicksProps, Spacer, type StateInitializer, Stepper, type StepperProps, type StrokeStyle, type StyledText, type SubmitTriggers, type SwingAnimation, type SymbolEffect, type SymbolEffectOptions, type SymbolRenderingMode, type SymbolVariants, type SystemImageProps, Tab, type TabCustomizationBehavior, type TabPlacement, type TabProps, type TabRole, TabSection, type TabSectionProps, TabView, type TabViewProps, type TabViewStyle, TapGesture, type TapGestureOptions, Text, type TextAlignment, type TextContentType, TextField, type TextFieldProps, type TextFieldStyle, type TextInputAutocapitalization, TextMetrics, type TextProps, TimelineCanvas, type TimelineCanvasDrawSize, type TimelineCanvasProps, type TimelineCanvasSchedule, TimerIntervalLabel, type TimerIntervalLabelProps, type TimerIntervalProgressViewProps, Toggle, type ToggleProps, type ToggleStyle, type ToolBarProps, Toolbar, type ToolbarDefaultItemKind, ToolbarItem, ToolbarItemGroup, type ToolbarItemGroupProps, type ToolbarItemPlacement, type ToolbarItemProps, type ToolbarPlacement, ToolbarSpacer, type ToolbarSpacerProps, type ToolbarSpacerSizing, type ToolbarTitleDisplayMode, type TouchGestureEvent, type TouchGestureProps, TransformStream, TransformStreamDefaultController, type Transformer, type TriggerSymbolEffect, type TruncationMode, type UIImageProps, type UnderlineStyle, type UnderlyingSink, type UnderlyingSource, UnevenRoundedRectangle, type UnevenRoundedRectangleProps, type UserInterfaceSizeClass, VStack, type VStackProps, type VerticalAlignment, type VerticalEdge, type VerticalEdgeSet, VideoPlaybackControls, type VideoPlaybackControlsProps, type VideoPlaybackHistoryEntry, VideoPlaybackQueue, type VideoPlaybackQueueItem, VideoPlaybackView, type VideoPlaybackViewProps, VideoPlayer, type VideoPlayerProps, VideoRecorderPreviewView, type VideoRecorderPreviewViewProps, ViewModifiers, type VirtualNode, type Visibility, WebView, type WebViewProps, Widget, type WidgetAccentedRenderingMode, type WidgetDisplaySize, type WidgetFamily, type WidgetRelevance, type WidgetReloadPolicy, type WidgetRenderingMode, WritableStream, WritableStreamDefaultController, WritableStreamDefaultWriter, ZStack, type ZStackProps, createContext, fetch, gradient, modifiers, useAgentResponse, useCallback, useCancelToken, useColorScheme, useContext, useEffect, useEffectEvent, useKeyboardVisible, useMemo, useObservable, useReducer, useRef, useSelector, useState };
+export { type AVLayerVideoGravity, AVPlayerView, type AVPlayerViewProps, AbortController, AbortEvent, type AbortEventListener, AbortSignal, type AccessibilityAction, type AccessibilityChildBehavior, type AccessibilityHeadingLevel, type AccessibilityRotor, type AccessibilityRotorEntry, type AccessibilityRotorTarget, type AccessibilityTrait, AccessoryWidgetBackground, type AdaptableTabBarPlacement, type AgentResponse, type AgentResponseState, AirPlayRoutePicker, type AirPlayRoutePickerProps, AlarmLiveActivity, type AlarmLiveActivityAction, type AlarmLiveActivityCountdownState, type AlarmLiveActivityMode, type AlarmLiveActivityPausedState, type AlarmLiveActivityPresentation, type AlarmLiveActivityPresentationButton, type AlarmLiveActivitySchedule, type AlarmLiveActivityState, type AlarmLiveActivityUIBuilder, type Alignment, type Angle, type AngleValue, type AngularGradient, AnimatedFrames, type AnimatedFramesProps, AnimatedGif, type AnimatedGifProps, AnimatedImage, type AnimatedImageProps, Annotation, type AnnotationOverflowResolution, type AnnotationOverflowResolutionStrategy, type AnnotationPosition, type AnnotationProps, AppEventListenerManager, AppEvents, type AppIntent, type AppIntentFactory, AppIntentManager, type AppIntentPerform, AppIntentProtocol, AreaChart, AreaPlot, type AreaPlotProps, AreaStackChart, ArrangementView, type ArrangementViewProps, AudioUnitView, type AudioUnitViewProps, type Axis, type AxisGridLineConfig, type AxisLabelFormat, type AxisMarkOrientation, type AxisMarkPosition, type AxisMarkPreset, type AxisMarkValues, type AxisMarksConfig, type AxisSet, type AxisTickConfig, type AxisValueLabelCollisionResolution, type AxisValueLabelConfig, type BadgeProminence, Bar1DChart, BarChart, type BarChartProps, BarGanttChart, type BarGanttChartProps, BarStackChart, type BlendMode, Blob, Button, type ButtonBorderShape, type ButtonProps, type ButtonRole, type ButtonStyle, type CalendarComponent, type CameraCaptureEvent, type CameraCaptureProps, type CameraControlAsset, type CameraControlParameter, CancelError, type CancelEventListener, CancelToken, type CancelTokenHook, Canvas, CanvasGradient, type CanvasImageSource, CanvasPattern, type CanvasProps, CanvasRenderingContext, type CanvasSize, Capsule, CaptureVideoPreviewView, type CaptureVideoPreviewViewProps, Chart, type ChartAxisScaleType, type ChartDateRangeSelection, ChartGesture, type ChartGestureProps, type ChartInterpolationMethod, type ChartMarkProps, type ChartMarkStackingMethod, type ChartNumberRangeSelection, type ChartNumberSelection, ChartOverlay, type ChartOverlayProps, ChartPlotProxy, ChartPlotStyle, type ChartPlotStyleProps, type ChartProxy, type ChartRangeSelection, type ChartScrollPosition, type ChartScrollTargetBehavior, type ChartSelection, type ChartStringRangeSelection, type ChartStringSelection, type ChartSymbolShape, Circle, type ClockHandRotationEffectPeriod, type ClosedRange, type Color, ColorPicker, type ColorPickerProps, type ColorRenderingMode, type ColorScheme, type ColorSchemeContrast, type ColorStringHSL, type ColorStringHSLA, type ColorStringHex, type ColorStringRGB, type ColorStringRGBA, type ColorWithGradientOrOpacity, type CommonViewProps, type ComponentCallback, type ComponentEffect, type ComponentEffectEvent, type ComponentMemo, type ComponentProps, ConcentricRectangle, type ConcentricRectangleProps, type ConcentricRectangleShape, type Consumer, type ConsumerProps, type ContentAvailableViewProps, type ContentAvailableViewWithLabelProps, type ContentAvailableViewWithTitleProps, type ContentMarginPlacement, type ContentMode, type ContentShapeKinds, type ContentTransition, ContentUnavailableView, type Context, ControlGroup, type ControlGroupProps, type ControlGroupStyle, type ControlSize, ControlWidget, ControlWidgetButton, type ControlWidgetButtonProps, type ControlWidgetLabel, ControlWidgetToggle, type ControlWidgetToggleProps, type Cookie, CustomShape, type CustomShapeProps, DateIntervalLabel, type DateIntervalLabelProps, DateLabel, type DateLabelProps, DatePicker, type DatePickerComponents, type DatePickerProps, type DatePickerStyle, DateRangeLabel, type DateRangeLabelProps, DefaultToolbarItem, type DefaultToolbarItemProps, Device, type DeviceHingeContext, DirectoryBrowserView, type DirectoryBrowserViewProps, DisclosureGroup, type DisclosureGroupProps, type DiscreteSymbolEffect, type Dispatch, Divider, DonutChart, DragGesture, type DragGestureDetails, type DragGestureOptions, type DurationInMilliseconds, type DynamicImageSource, type DynamicShapeStyle, type DynamicTypeSize, type Edge, type EdgeCornerStyle, type EdgeInsets, type EdgeSet, type EdgeSetOption, EditButton, Editor, type EditorProps, type EffectDestructor, type EffectSetup, Ellipse, EmptyView, type EnvironmentValues, EnvironmentValuesReader, type EnvironmentValuesReaderProps, ExternalDisplayContent, type ExternalDisplayContentProps, type FileImageProps, FlowLayout, type FlowLayoutProps, type FoldableProps, type Font, type FontDesign, type FontWeight, type FontWidth, ForEach, type ForEachComponent, type ForEachDeprecatedProps, type ForEachProps, Form, type FormBinaryData, FormData, type FormProps, type FormStyle, type FunctionComponent, Gauge, type GaugeProps, type GaugeStyle, type GeometryCoordinateSpace, type GeometryProxy, GeometryReader, type GeometryReaderProps, type Gesture, GestureInfo, type GestureInputKind, type GestureInputKinds, GlassEffectContainer, type GlassEffectContainerProps, type GlobalCompositeOperation, type Gradient, type GradientStop$1 as GradientStop, Grid, type GridItem, type GridProps, GridRow, type GridRowProps, type GridSize, Group, GroupBox, type GroupBoxProps, type GroupProps, type HDRColorStyle, HStack, type HStackProps, Headers, type HeadersInit, HeatMapChart, type HingeChangeAction, type HorizontalAlignment, type HorizontalEdge, type HorizontalEdgeSet, type HoverEffect, type IdProps, Image, type ImageInterpolation, type ImageProps, type ImageRenderOptions, ImageRenderer, type ImageRenderingBehaviorProps, type ImageRenderingMode, type ImageResizable, type ImageResizingMode, type ImageScale, type IndexViewStyle, Intent, IntentAttributedTextValue, IntentFileURLValue, IntentFileValue, IntentImageValue, IntentJsonValue, IntentRequestConfirmationValue, IntentSnippetIntentValue, IntentTextValue, IntentURLValue, IntentValue, IntentViewValue, type InternalWidgetRender, type KeyboardType, type KeywordPoint, type KeywordsColor, Label, type LabelProps, type LabelStyle, LabeledContent, type LabeledContentProps, type LayoutDirection, type LayoutDirectionBehavior, LazyHGrid, type LazyHGridProps, LazyHStack, type LazyHStackProps, LazyVGrid, type LazyVGridProps, LazyVStack, type LazyVStackProps, LineCategoryChart, LineChart, LinePlot, type LinePlotFunctionProps, type LinePlotParametricProps, type LineStylePattern, type LinearGradient, Link, type LinkProps, List, type ListProps, type ListSectionSpacing, type ListStyle, LiveActivity, type LiveActivityActivitiesEnabledListener, type LiveActivityActivityUpdateListener, type LiveActivityDetail, type LiveActivityDismissalResult, type LiveActivityDynamicIslandMargins, type LiveActivityDynamicIslandMode, type LiveActivityEndAllOptions, type LiveActivityEndOptions, type LiveActivityOptions, type LiveActivityState, LiveActivityUI, type LiveActivityUIBuilder, LiveActivityUIExpandedBottom, LiveActivityUIExpandedCenter, LiveActivityUIExpandedLeading, LiveActivityUIExpandedTrailing, type LiveActivityUIExpandedViewProps, type LiveActivityUIProps, type LiveActivityUpdateOptions, LivePhotoView, type LivePhotoViewProps, LiveTextView, type LiveTextViewProps, LongPressGesture, type LongPressGestureOptions, LookAroundPreview, type LookAroundPreviewProps, MagnifyGesture, type MagnifyGestureValue, Map, type MapAnnotationLabelVisibility, MapCircle, type MapCircleProps, MapCompass, type MapCoordinate, type MapCoordinateSpace, MapPitchToggle, type MapPointOfInterestCategory, type MapPointsOfInterestSpec, MapPolygon, type MapPolygonProps, MapPolyline, type MapPolylineProps, type MapProps, type MapProxy, MapReader, type MapReaderProps, type MapRegion, MapScaleView, type MapSelectionAccessoryStyle, type MapSelectionValue, type MapStrokeStyle, type MapStyleSpec, MapUserLocationButton, type MarkDimension, Markdown, type MarkdownProps, Marker, type MarkerByCoordinateProps, type MarkerByItemProps, type MarkerProps, type MatchedGeometryProperties, type Material, Menu, type MenuProps, type MenuStyle, type MeshGradient, type ModalPresentation, type ModalPresentationStyle, MultiColumnsPicker, type MultiColumnsPickerProps, MultiPicker, type MutableRefObject, NamespaceReader, type NamespaceReaderProps, Navigation, type NavigationBarTitleDisplayMode, NavigationDestination, type NavigationDestinationProps, NavigationLink, type NavigationLinkProps, NavigationSplitView, type NavigationSplitViewColumn, type NavigationSplitViewProps, type NavigationSplitViewStyle, type NavigationSplitViewVisibility, NavigationStack, type NavigationStackProps, type NavigationSwipeBackBehavior, type NetworkImageProps, type NormalProgressViewProps, Notification, type NotificationAction, type NotificationInfo, type NotificationInterruptionLevel, type NotificationRequest, type PIPStatus, type ParagraphStyle, Path, Path2D, type PathAffineTransform, PathShape, type PathShapeProps, type PathShapeValue, Picker, type PickerProps, type PickerStyle, type PickerValue, PieChart, type PinnedScrollViews, type Point, Point1DChart, PointCategoryChart, PointChart, type PopoverPresentation, type PresentationAdaptation, type PresentationBackgroundInteraction, type PresentationContentInteraction, type PresentationDetent, type PresentationSizing, ProgressView, type ProgressViewProps, type ProgressViewStyle, type Prominence, type Provider, type ProviderProps, QRImage, type QRImageProps, type RadialGradient, RangeAreaChart, ReadableStream, ReadableStreamDefaultController, ReadableStreamDefaultReader, RealityView, type RealityViewProps, type Rect, RectAreaChart, RectChart, type RectCornerRadii, type RectWithCornerRadii, type RectWithCornerRadius, type RectWithCornerSize, Rectangle, type RedirectRequest, type Reducer, type ReducerAction, type ReducerState, type RefObject, type RemoteActivityEnd, type RemoteActivityStart, type RemoteActivityTargetQuery, type RemoteActivityUpdate, type RemoteBatchResult, type RemoteCapabilities, type RemoteJSON, type RemoteOperation, RemotePush, type RemoteSnapshot, type RemoteStartPreparation, type RemoteStartTarget, type RemoteStateSchema, type RemoteStateUpdate, type RemoteTarget, type RemoteTargetDetails, type RemoteUpdateLimits, type RemoteUpdateReceipt, type RemoteWidgetSelector, type RenderNode, ReorderableForEach, type ReorderableForEachComponent, type ReorderableForEachProps, Request, type RequestInit, type ReservedRegion, type ReservedRegionKind, type ReservedRegionQuery, type ReservedRegionQueryOptions, Response, type ResponseInit, RotateGesture, type RotateGestureValue, type RoundedCornerStyle, RoundedRectangle, type RoundedRectangleProps, RuleChart, RuleLineForLabelChart, RuleLineForValueChart, SVG, type SVGCodeSourceProps, type SVGFilePathSourceProps, type SVGProps, type SVGURLSourceProps, type SafeAreaRegions, SampleBufferView, type SampleBufferViewProps, type ScenePhase, ScreenshotMaker, Script, type ScriptCaller, type ScriptDeveloper, type ScriptEnvironment, type ScriptInvocation, type ScriptInvocationSource, type ScriptMetadata, type ScriptingApi, type ScriptingDeviceInfo, type ScrollBounceBehavior, type ScrollDismissesKeyboardMode, type ScrollGeometry, type ScrollGeometryChangeOptions, type ScrollGeometryValues, type ScrollPhase, type ScrollPhaseChangeContext, type ScrollScrollIndicatorVisibility, type ScrollTargetBehavior, ScrollView, type ScrollViewProps, type ScrollViewProxy, ScrollViewReader, type ScrollViewReaderProps, type ScrollVisibilityChangeOptions, type SearchFieldPlacement, type SearchSuggestionsPlacementSet, Section, type SectionProps, SecureField, type SecureFieldProps, type SensoryFeedback, type SetStateAction, type Shape, type ShapeProps, type ShapeStyle, type ShortcutFileURLParameter, type ShortcutJsonParameter, type ShortcutParameter, type ShortcutTextParameter, type Size, Slider, type SliderProps, type SliderWithLabelProps, type SliderWithRangeValueLabelsProps, type SliderWithTicksProps, Spacer, type StateInitializer, Stepper, type StepperProps, type StrokeStyle, type StyledText, type SubmitTriggers, type SwingAnimation, type SymbolEffect, type SymbolEffectOptions, type SymbolRenderingMode, type SymbolVariants, type SystemImageProps, Tab, type TabCustomizationBehavior, type TabPlacement, type TabProps, type TabRole, TabSection, type TabSectionProps, TabView, type TabViewProps, type TabViewStyle, TapGesture, type TapGestureOptions, Text, type TextAlignment, type TextContentType, TextField, type TextFieldProps, type TextFieldStyle, type TextInputAutocapitalization, TextMetrics, type TextProps, TimelineCanvas, type TimelineCanvasDrawSize, type TimelineCanvasProps, type TimelineCanvasSchedule, TimerIntervalLabel, type TimerIntervalLabelProps, type TimerIntervalProgressViewProps, Toggle, type ToggleProps, type ToggleStyle, type ToolBarProps, Toolbar, type ToolbarDefaultItemKind, ToolbarItem, ToolbarItemGroup, type ToolbarItemGroupProps, type ToolbarItemPlacement, type ToolbarItemProps, type ToolbarPlacement, ToolbarSpacer, type ToolbarSpacerProps, type ToolbarSpacerSizing, type ToolbarTitleDisplayMode, type TouchGestureEvent, type TouchGestureProps, TransformStream, TransformStreamDefaultController, type Transformer, type TriggerSymbolEffect, type TruncationMode, type UIImageProps, type UnderlineStyle, type UnderlyingSink, type UnderlyingSource, UnevenRoundedRectangle, type UnevenRoundedRectangleProps, type UserInterfaceSizeClass, VStack, type VStackProps, type VerticalAlignment, type VerticalEdge, type VerticalEdgeSet, type VideoPlaybackHistoryEntry, VideoPlaybackPlayer, type VideoPlaybackPlayerProps, VideoPlaybackQueue$1 as VideoPlaybackQueue, type VideoPlaybackQueueItem, VideoPlaybackView, type VideoPlaybackViewProps, VideoPlayer, type VideoPlayerProps, VideoRecorderPreviewView, type VideoRecorderPreviewViewProps, ViewModifiers, type VirtualNode, type Visibility, WebView, type WebViewProps, Widget, type WidgetAccentedRenderingMode, type WidgetDisplaySize, type WidgetFamily, type WidgetRelevance, type WidgetReloadPolicy, type WidgetRenderingMode, WritableStream, WritableStreamDefaultController, WritableStreamDefaultWriter, ZStack, type ZStackProps, createContext, fetch, gradient, modifiers, useAgentResponse, useCallback, useCancelToken, useColorScheme, useContext, useEffect, useEffectEvent, useKeyboardVisible, useMemo, useObservable, useReducer, useRef, useSelector, useState };
