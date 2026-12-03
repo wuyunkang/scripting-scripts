@@ -71,7 +71,8 @@ export function AccountList({
   onRestored,
   onSaveFavorite,
   onDeleteFavorite,
-  onToggleFavorite
+  onToggleFavorite,
+  embedded = false
 }: {
   accounts: Account[]
   entries: Entry[]
@@ -98,15 +99,28 @@ export function AccountList({
   onSaveFavorite: (favorite: Favorite, appRef?: AppRef) => void
   onDeleteFavorite: (appId: string) => void
   onToggleFavorite: (favorite: boolean, ref: AppRef) => void
+  /**
+   * True when mounted inside the Home Tab's shared `NavigationStack`.
+   * The outer container then owns the navigation title, and edit mode stays
+   * scoped locally so switching segments never leaks edit state into siblings.
+   */
+  embedded?: boolean
 }) {
   // `ForEach` reorders by rewriting this observable in place, so it has to be
   // re-seeded whenever the accounts themselves change.
   const rows = useObservable<Account[]>(() => accounts)
+  const editMode = useObservable(() => EditMode.inactive())
   const orderKey = (list: Account[]) => list.map((a) => a.id).join(',')
 
   useEffect(() => {
     rows.setValue(accounts)
   }, [accounts])
+
+  useEffect(() => {
+    if (embedded && accounts.length <= 1 && editMode.value.isEditing) {
+      editMode.setValue(EditMode.inactive())
+    }
+  }, [embedded, accounts.length])
 
   useEffect(() => {
     // Only a real drag should be persisted; a plain re-render must not look
@@ -198,11 +212,30 @@ export function AccountList({
     />
   )
 
+  const leadingToolbar =
+    accounts.length > 1
+      ? embedded
+        ? [
+            <Button
+              title={editMode.value.isEditing ? i18n.done : i18n.edit}
+              action={() =>
+                editMode.setValue(
+                  editMode.value.isEditing
+                    ? EditMode.inactive()
+                    : EditMode.active()
+                )
+              }
+            />
+          ]
+        : [<EditButton />]
+      : []
+
   return (
     <List
-      navigationTitle={i18n.appTitle}
+      navigationTitle={embedded ? undefined : i18n.appTitle}
+      environments={embedded ? { editMode } : undefined}
       toolbar={{
-        topBarLeading: accounts.length > 1 ? [<EditButton />] : [],
+        topBarLeading: leadingToolbar,
         topBarTrailing: [
           <Button action={addAccount}>
             <Image systemName="plus" />

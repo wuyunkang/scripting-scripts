@@ -77,7 +77,8 @@ export function GiftCardWallet({
   onDeleteCards,
   onUpsertAccount,
   onSetCurrent,
-  onIntroSeen
+  onIntroSeen,
+  embedded = false
 }: {
   cards: GiftCard[]
   accounts: Account[]
@@ -91,6 +92,8 @@ export function GiftCardWallet({
   onUpsertAccount: (account: Account) => void
   onSetCurrent: (accountId: string) => void
   onIntroSeen: () => void
+  /** True when mounted inside the Home Tab's shared `NavigationStack`. */
+  embedded?: boolean
 }) {
   const [cards, setCards] = useState<GiftCard[]>(cardsProp)
   const [accounts, setAccounts] = useState<Account[]>(accountsProp)
@@ -499,12 +502,15 @@ export function GiftCardWallet({
   return (
     <ScrollView
       navigationTitle={
-        focusRegion == null
-          ? i18n.walletTitle
-          : i18n.walletRegionTitle(regionFor(focusRegion).flag)
+        embedded
+          ? undefined
+          : focusRegion == null
+            ? i18n.walletTitle
+            : i18n.walletRegionTitle(regionFor(focusRegion).flag)
       }
-      navigationBarTitleDisplayMode="inline"
+      navigationBarTitleDisplayMode={embedded ? undefined : 'inline'}
       toolbar={{
+        ...(embedded ? { topBarLeading: [] } : {}),
         topBarTrailing: [
           <Button action={() => edit()}>
             <Image systemName="plus" />

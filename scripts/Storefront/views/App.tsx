@@ -2,8 +2,13 @@ import {
   AppEvents,
   NavigationStack,
   Notification,
+  Picker,
+  Rectangle,
+  Script,
   Tab,
   TabView,
+  Text,
+  VStack,
   Widget,
   useEffect,
   useRef,
@@ -46,13 +51,29 @@ import type {
   TFItem
 } from '../types'
 
+type AppMode = 'standalone' | 'homeTab'
+type HomeSection = 'accounts' | 'favorites' | 'wallet'
+
+function replaceIfChanged<T>(
+  setter: (updater: (prev: T) => T) => void,
+  next: T
+) {
+  setter((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
+}
+
 /**
  * Owns all persisted state. Following the repo convention, state lives in one
  * top-level `useState` per collection and flows down as props — no Context, no
  * store singleton — with `useEffect` mirroring each change into `Storage` and
  * refreshing the widget.
  */
-export function App() {
+export function App({
+  mode = Script.env === 'home_screen' ? 'homeTab' : 'standalone'
+}: {
+  mode?: AppMode
+} = {}) {
+  const isHomeTab = mode === 'homeTab'
+  const [homeSection, setHomeSection] = useState<HomeSection>('accounts')
   const [accounts, setAccounts] = useState<Account[]>(() => loadAccounts())
   /**
    * FR-SUB-05: a billing date in the past means the charge already happened, so
@@ -151,20 +172,45 @@ export function App() {
   }, [accounts, entries, settings.reminderLeadDays])
 
   /**
-   * `intent.tsx` is a separate process and writes `entries` too. While this app
-   * sits in the background its in-memory copy goes stale, and the next save
-   * here would erase whatever the share sheet added. Re-reading on the way back
-   * to the foreground closes that window.
+   * `intent.tsx`, `widget.tsx`, and a separate run of `index.tsx` from the
+   * Scripts tab all write to the same `Storage`. Re-reading on foreground and
+   * when switching back to the Home tab keeps a resident instance from going
+   * stale or overwriting external edits, while skipping unchanged collections
+   * so plain tab switches do not churn Storage, widgets or reminders.
    */
+  const syncFromStorage = () => {
+    replaceIfChanged(setAccounts, loadAccounts())
+    replaceIfChanged(
+      setEntries,
+      loadEntries().map((entry) => advanceEntry(entry))
+    )
+    replaceIfChanged(setAppRefs, loadAppRefs())
+    replaceIfChanged(setTFItems, loadTFItems())
+    replaceIfChanged(setGiftCards, loadGiftCards())
+    replaceIfChanged(setFavorites, loadFavorites())
+    replaceIfChanged(setSettings, loadSettings())
+    replaceIfChanged(setCurrentId, getCurrentAccountId())
+  }
+
   useEffect(() => {
     const listener = (phase: 'active' | 'inactive' | 'background') => {
       if (phase !== 'active') return
-      setEntries(loadEntries().map((entry) => advanceEntry(entry)))
-      setAppRefs(loadAppRefs())
+      syncFromStorage()
     }
     AppEvents.scenePhase.addListener(listener)
     return () => AppEvents.scenePhase.removeListener(listener)
   }, [])
+
+  useEffect(() => {
+    if (!isHomeTab || typeof Script.onHomeTabEvent !== 'function') return
+    return Script.onHomeTabEvent((event) => {
+      if (event === 'selected') {
+        syncFromStorage()
+      } else if (event === 'reselected') {
+        setHomeSection('accounts')
+      }
+    })
+  }, [isHomeTab])
 
   /**
    * FR-ALERT-06. A tapped reminder launches the script, and `Notification.current`
@@ -172,6 +218,7 @@ export function App() {
    * be charged is the one that opens.
    */
   const [launchAccountId] = useState<string | null>(() => {
+    if (isHomeTab) return null
     const info = Notification.current
     const accountId = info?.request.content.userInfo?.accountId
     return typeof accountId === 'string' ? accountId : null
@@ -325,71 +372,132 @@ export function App() {
     })
   }
 
+  const renderAccounts = (embedded: boolean) => (
+    <AccountList
+      key={embedded ? 'accounts' : undefined}
+      accounts={accounts}
+      entries={entries}
+      appRefs={appRefs}
+      tfItems={tfItems}
+      currentAccountId={currentId}
+      settings={settings}
+      onUpsert={upsertAccount}
+      onDelete={deleteAccount}
+      onReorder={reorderAccounts}
+      onSetCurrent={(id) => setCurrentId(id)}
+      onSettingsChange={setSettings}
+      onSaveEntry={saveEntry}
+      onDeleteEntry={deleteEntry}
+      onReschedule={runReschedule}
+      hasUpcoming={entries.some(isBillable)}
+      launchAccountId={launchAccountId}
+      onSaveTFItem={saveTFItem}
+      onDeleteTFItem={deleteTFItem}
+      onSaveGiftCard={saveGiftCard}
+      onDeleteGiftCards={deleteGiftCards}
+      onRestored={reloadFromStorage}
+      onSaveFavorite={saveFavorite}
+      onDeleteFavorite={deleteFavorite}
+      onToggleFavorite={toggleFavorite}
+      embedded={embedded}
+    />
+  )
+
+  const renderFavorites = (embedded: boolean) => (
+    <FavoriteList
+      key={embedded ? 'favorites' : undefined}
+      favorites={favorites}
+      accounts={accounts}
+      entries={entries}
+      appRefs={appRefs}
+      onSave={saveFavorite}
+      onRemove={deleteFavorite}
+      onSaveEntry={saveEntry}
+      embedded={embedded}
+    />
+  )
+
+  const renderWallet = (embedded: boolean) => (
+    <GiftCardWallet
+      key={embedded ? 'wallet' : undefined}
+      cards={giftCards}
+      accounts={accounts}
+      currentId={currentId}
+      introSeen={settings.switchGuideIntroSeen}
+      onSaveCard={saveGiftCard}
+      onDeleteCards={deleteGiftCards}
+      onUpsertAccount={upsertAccount}
+      onSetCurrent={(id) => setCurrentId(id)}
+      onIntroSeen={() =>
+        setSettings((prev) => ({ ...prev, switchGuideIntroSeen: true }))
+      }
+      embedded={embedded}
+    />
+  )
+
+  if (isHomeTab) {
+    return (
+      <NavigationStack>
+        <VStack
+          spacing={0}
+          navigationTitle={i18n.appTitle}
+          navigationBarTitleDisplayMode="inline"
+          background={<Rectangle fill="systemGroupedBackground" ignoresSafeArea />}
+          safeAreaInset={{
+            top: {
+              spacing: 0,
+              content: (
+                <VStack
+                  padding={{ horizontal: 16, top: 6, bottom: 8 }}
+                  background="systemGroupedBackground"
+                >
+                  <Picker
+                    title={i18n.appTitle}
+                    value={homeSection}
+                    onChanged={(value: string) => {
+                      if (
+                        value === 'accounts' ||
+                        value === 'favorites' ||
+                        value === 'wallet'
+                      ) {
+                        setHomeSection(value)
+                      }
+                    }}
+                    pickerStyle="segmented"
+                  >
+                    <Text tag="accounts">{i18n.accountsTitle}</Text>
+                    <Text tag="favorites">{i18n.favoritesTab}</Text>
+                    <Text tag="wallet">{i18n.walletTab}</Text>
+                  </Picker>
+                </VStack>
+              )
+            }
+          }}
+        >
+          {homeSection === 'accounts'
+            ? renderAccounts(true)
+            : homeSection === 'favorites'
+              ? renderFavorites(true)
+              : renderWallet(true)}
+        </VStack>
+      </NavigationStack>
+    )
+  }
+
   return (
     <TabView>
       <Tab title={i18n.accountsTitle} systemImage="person.crop.circle">
-        <NavigationStack>
-          <AccountList
-            accounts={accounts}
-            entries={entries}
-            appRefs={appRefs}
-            tfItems={tfItems}
-            currentAccountId={currentId}
-            settings={settings}
-            onUpsert={upsertAccount}
-            onDelete={deleteAccount}
-            onReorder={reorderAccounts}
-            onSetCurrent={(id) => setCurrentId(id)}
-            onSettingsChange={setSettings}
-            onSaveEntry={saveEntry}
-            onDeleteEntry={deleteEntry}
-            onReschedule={runReschedule}
-            hasUpcoming={entries.some(isBillable)}
-            launchAccountId={launchAccountId}
-            onSaveTFItem={saveTFItem}
-            onDeleteTFItem={deleteTFItem}
-            onSaveGiftCard={saveGiftCard}
-            onDeleteGiftCards={deleteGiftCards}
-            onRestored={reloadFromStorage}
-            onSaveFavorite={saveFavorite}
-            onDeleteFavorite={deleteFavorite}
-            onToggleFavorite={toggleFavorite}
-          />
-        </NavigationStack>
+        <NavigationStack>{renderAccounts(false)}</NavigationStack>
       </Tab>
 
       <Tab title={i18n.favoritesTab} systemImage="star">
-        <NavigationStack>
-          <FavoriteList
-            favorites={favorites}
-            accounts={accounts}
-            entries={entries}
-            appRefs={appRefs}
-            onSave={saveFavorite}
-            onRemove={deleteFavorite}
-            onSaveEntry={saveEntry}
-          />
-        </NavigationStack>
+        <NavigationStack>{renderFavorites(false)}</NavigationStack>
       </Tab>
 
       {/* Its own tab, fed straight from this state, so it is current whichever
           tab the last edit came from. */}
       <Tab title={i18n.walletTab} systemImage="giftcard">
-        <NavigationStack>
-          <GiftCardWallet
-            cards={giftCards}
-            accounts={accounts}
-            currentId={currentId}
-            introSeen={settings.switchGuideIntroSeen}
-            onSaveCard={saveGiftCard}
-            onDeleteCards={deleteGiftCards}
-            onUpsertAccount={upsertAccount}
-            onSetCurrent={(id) => setCurrentId(id)}
-            onIntroSeen={() =>
-              setSettings((prev) => ({ ...prev, switchGuideIntroSeen: true }))
-            }
-          />
-        </NavigationStack>
+        <NavigationStack>{renderWallet(false)}</NavigationStack>
       </Tab>
     </TabView>
   )

@@ -67,7 +67,8 @@ export function FavoriteList({
   fixedAccountId,
   onSave,
   onRemove,
-  onSaveEntry
+  onSaveEntry,
+  embedded = false
 }: {
   favorites: Favorite[]
   accounts: Account[]
@@ -78,6 +79,8 @@ export function FavoriteList({
   onSave: (favorite: Favorite, appRef?: AppRef) => void
   onRemove: (appId: string) => void
   onSaveEntry: (draft: EntryDraft) => void
+  /** True when mounted inside the Home Tab's shared `NavigationStack`. */
+  embedded?: boolean
 }) {
   const [favorites, setFavorites] = useState<Favorite[]>(favoritesProp)
   const [entries, setEntries] = useState<Entry[]>(entriesProp)
@@ -235,8 +238,15 @@ export function FavoriteList({
 
   return (
     <List
-      navigationTitle={fixedAccountId != null ? i18n.favoriteApps : i18n.favoritesTab}
+      navigationTitle={
+        embedded
+          ? undefined
+          : fixedAccountId != null
+            ? i18n.favoriteApps
+            : i18n.favoritesTab
+      }
       toolbar={{
+        ...(embedded ? { topBarLeading: [] } : {}),
         topBarTrailing: [
           ...(accounts.length > 0 ? [accountMenu] : []),
           <Button action={add}>

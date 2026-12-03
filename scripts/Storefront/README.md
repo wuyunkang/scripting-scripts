@@ -126,6 +126,7 @@ JSON 备份导出 / 导入（含收藏；指向备份中不存在的账号或记
 1. 把 `Storefront` 目录放进 Scripting 的脚本目录，或在本仓库根目录运行 `pnpm start` 后用 Scripting App 连接开发服务器
 2. 首次打开会请求通知权限（用于扣费提醒）
 3. 若要用分享菜单录入，需在 Scripting 的 Intent Inputs 设置中确认 Storefront 的 **URLs** 输入已开启
+4. 若要常驻显示在 Scripting 首页的 Home Tab：在 Scripting **设置**中开启 **Show Home Tab**，切到 Home Tab 选择 **Storefront** 即可（顶部以分段控件切换「账号」「收藏」「礼品卡」）
 
 ---
 
@@ -145,9 +146,10 @@ JSON 备份导出 / 导入（含收藏；指向备份中不存在的账号或记
 
 ```
 Storefront/
-├── index.tsx              主 App 入口
-├── widget.tsx             桌面小组件
-├── intent.tsx             分享菜单入口
+├── index.tsx                    主 App 入口
+├── home_screen_default_ui.tsx   Scripting 首页 Home Tab 入口
+├── widget.tsx                   桌面小组件
+├── intent.tsx                   分享菜单入口
 ├── types.ts               数据模型
 ├── store.ts               Storage 封装
 ├── billing.ts             账单周期、汇总、预警判定（纯函数）
@@ -190,4 +192,4 @@ Storefront/
 
 ## 版本
 
-v1.5.0
+v1.6.0
