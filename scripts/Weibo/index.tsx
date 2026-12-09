@@ -48,7 +48,7 @@ function View() {
       >
         {searches.map((item) => (
           <NavigationLink
-            destination={<Search url={getItemURL(item)} />}
+            destination={<Search url={getItemURL(item)} onClose={dismiss} />}
           >
             <HotSearch key={item.pic_id} data={item} />
           </NavigationLink>
@@ -58,12 +58,19 @@ function View() {
   )
 }
 
+function SearchView({ keyword }: { keyword: string }) {
+  const dismiss = Navigation.useDismiss()
+  return (
+    <NavigationStack>
+      <Search url={`https://m.weibo.cn/search?containerid=${encodeURIComponent('100103type=1&t=10&q=' + keyword)}`} onClose={dismiss} />
+    </NavigationStack>
+  )
+}
+
 const run = async () => {
   const keyword = Script.queryParameters?.keyword
   const element = keyword
-    ? <NavigationStack>
-        <Search url={`https://m.weibo.cn/search?containerid=${encodeURIComponent('100103type=1&t=10&q=' + keyword)}`} />
-      </NavigationStack>
+    ? <SearchView keyword={keyword} />
     : <View />
   await Navigation.present({
     element,
