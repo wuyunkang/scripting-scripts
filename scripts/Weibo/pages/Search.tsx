@@ -1,6 +1,6 @@
-import { Path, Script, useEffect, useMemo, WebView } from 'scripting'
+import { Button, Path, Script, useEffect, useMemo, WebView } from 'scripting'
 
-export default function Search({ url }: { url: string }) {
+export default function Search({ url, onClose }: { url: string, onClose: () => void }) {
   const controller = useMemo(() => new WebViewController(), [])
 
   useEffect(() => {
@@ -27,6 +27,7 @@ export default function Search({ url }: { url: string }) {
   return (
       <WebView
         navigationBarTitleDisplayMode='inline'
+        toolbar={{ topBarTrailing: <Button title='关闭' action={onClose} /> }}
         frame={{ maxHeight: 'infinity' }} controller={controller}
       />
   )
