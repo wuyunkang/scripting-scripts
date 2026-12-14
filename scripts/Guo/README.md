@@ -1,82 +1,52 @@
-# 红果鉴 · Scripting
+# 红果鉴 2.0
 
-参考 `/Users/jun/Work/guoapp`，使用 Scripting TSX 原生界面。目前仅接入红果，通过 `DramaProvider` 接口组织站源。当前版本 **1.1.0 开发快照**。
+[在 Scripting 中安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fraw.githubusercontent.com%2Fwuyunkang%2Fscripting-scripts%2Fmain%2FGuo.zip%22%5D) · [下载 Guo.scripting](https://raw.githubusercontent.com/wuyunkang/scripting-scripts/main/Guo.scripting) · [下载 ZIP](https://raw.githubusercontent.com/wuyunkang/scripting-scripts/main/Guo.zip)
 
-## 播放与原项目的对应
+用已安装 Scripting 的设备打开安装链接，选择「在 Scripting 中打开」并导入。已有 Guo 时选择更新，保留脚本名和 `guo.v1.library` 中的追剧、历史与播放偏好。使用支持 WebViewController、WebAssembly、AVPlayer、HttpServer 和 FFmpeg 的新版 Scripting。运行不依赖电脑或自建服务。
 
-已移除内嵌网页播放器和网页播放按钮。目录、搜索、详情仍在设备上请求；读取网页时只解析其中的媒体数据，不显示网页。
+## 使用
 
-| 环节 | 实现 |
+| 入口 | 操作 |
 | --- | --- |
-| 取流顺序 | 红果 App 接口 → 官网返回的媒体数据 → 原项目的备用取流 API |
-| App 请求重试 | 默认共两次；网络、服务端错误或空响应时重试，每次重新生成时间戳和签名；普通 4xx、无效 JSON 或业务错误直接交给下一入口 |
-| 签名 | X-Gorgon、X-Khronos、X-SS-STUB、X-SS-Req-Ticket，并补齐上游的 X-Argus、X-Ladon |
-| 候选线路 | 保留同一集的不同清晰度、主地址和备用地址，按清晰度排序、去重，跳过不支持的编码 |
-| 播放错误 | 900 毫秒后复核；优先切换备用线路，没有备用线路时重新取流一次；整个自动恢复过程最多三次 |
-| 播放停滞 | 前台播放进度停滞 20 秒触发恢复；暂停与后台不触发停滞恢复 |
-| 观看进度 | 切线路和刷新地址时保留实际进度；手动重试会重新取流；每 5 秒、进入后台和退出时保存进度 |
-| 站源选择 | 与原项目一样，红果播放失败不自动换成其他站点或其他剧集 |
+| 发现 | 双栏首页可聚焦真人剧或漫剧。切到推荐、AI 剧或追剧，按榜单、演员、分类或 15 天上新日历找剧。 |
+| 搜索 | 查看热搜、联想和分类型结果，或粘贴含红果官网详情页、分集链接的分享文本。 |
+| 刷剧 | 上下滑动，在底部选择换剧或换集。点剧集进入详情，可切季、分组选集、跳至指定集、查看原著和其他改编。番茄原著在官方网页打开。 |
+| 播放 | 选择倍速、清晰度和线路，支持画中画、清屏、弹幕、剧评、楼中楼回复和单集评论。点击弹幕可定位到播放时间。自动连播可衔接已上线的下一季。 |
+| 追剧 | 管理追剧、最近观看和预约，按剧名、完播或上线状态筛选。启动和回到前台时检查预约更新，自动检查最短间隔五分钟。系统允许通知时可收到上线提醒。 |
+| 设置 | 可选登录、同步、调整播放偏好和外接键盘快捷键、管理下载或检查播放器。 |
 
-取流、候选线路和自动恢复策略分别参考 `provider_hongguo.go`、`provider_hongguo_app.go`、`provider_hongguo_native_media.go`、`provider_hongguo_playback.go`、`app_playback_routes.go` 与 `lib/playback_recovery.dart`。本地参考版本的签名字段不完整，本次同时参考上游 [provider_hongguo_player_sign.go](https://github.com/Xanerix/guoapp/blob/main/native/core/provider_hongguo_player_sign.go) 补齐播放签名；原参考项目未改动。
+在下载开放的剧集中，可从选集菜单下载当前集、本季或所有已上线且可下载的季。文件保存在 Scripting 文稿的 `红果/<剧名>-<剧集编号>/第001集.mp4`。下载管理支持暂停、重试、取消、预览、分享和删除。退出脚本会暂停未完成任务。能在线播放的剧集也可能不开放下载。
 
-原项目由 libmpv 接收 CENC 密钥并播放。Scripting 的 AVPlayer 没有对应的密钥参数，因此采用设备端适配：普通媒体直接播放；加密分集先通过 Scripting `DownloadManager` 缓冲，再用自带 FFmpeg 解密并无损封装为临时 MP4，交给 AVPlayer 播放。准备加密分集会增加起播等待时间，不具备原项目 libmpv 的边取流边解码行为。
+默认外接键盘快捷键为 ↑/↓ 或 W/S 切换，N 换剧，C 追剧，X 评论，E 选集，Shift+E 下一季，V 下载，J 清屏，B 弹幕。打开选集后用方向键定位，回车播放，Esc 返回。
 
-无需自建服务，不安装额外二进制。分集退出或准备失败时清理本次临时文件；取消准备会取消下载。FFmpeg 本地封装已启动时会在当前命令退出后清理，命令最长 60 秒，不会在取消后启动播放器。媒体密钥仅在当前播放准备过程中使用，不写入 Storage 或持久化备份。登录、授权、密钥版本或编码不支持时显示原生错误，不用试看集替代目标分集。
+## 账号与网络
 
-## 其他功能
+- 公开内容可匿名浏览。登录通过红果官网完成，凭据由本机钥匙串保存。拉取云端记录会合并到本地。双向同步默认关闭，开启后才会自动提交新增追剧、预约变更和播放进度。单条进度上传和发送弹幕由用户主动操作。清空本机历史不会删除云端记录。
+- 站源优先使用红果接口。普通取流故障依次尝试原有 App、官网及旧版备用接口 `djapi.999888456.xyz`。调用备用接口时会发送剧集、分集编号和播放参数，不附带红果登录凭据。SDK 明确要求登录、验证或官方授权时停止。
+- 加密媒体优先通过设备本机回环地址分段处理，失败后尝试缓冲和 FFmpeg 封装。临时文件在释放播放器时清理。后台连播和画中画受设备、系统与 Scripting 运行状态影响。
 
-- 发现：真人剧、漫剧、AI 剧，继续加载与刷新；初页可以回退网页目录，刷新失败保留当前列表。
-- 搜索：官网综合搜索与剧名索引合并，300 毫秒联想，最近 20 次搜索，部分失败提示。
-- 详情：海报、简介、完整分集，每组 50 集，输入集数跳转。
-- 追剧：想看、在看、已看，筛选、搜索与移除。
-- 历史：最近 100 部剧集的真实观看进度与续播。
-- 设置：默认倍速、自动连播、清理搜索和观看历史。
+## 检查与开发
 
-其他站源、离线剧库、弹幕、用户权限与跨设备同步尚未接入。
-
-## 运行
-
-在仓库根目录执行 `pnpm start`，在 Scripting 中连接桌面编辑服务，打开 `Guo` 并运行 `index.tsx`。中文名称为「红果鉴」。
-
-## 验证
-
-```sh
-node_modules/.bin/tsc -p scripts/Guo/tsconfig.json
-node --test scripts/Guo/tests/check.cjs
-GUO_FFMPEG=1 node --test scripts/Guo/tests/check.cjs
-```
-
-第三条命令使用开发机已有的 FFmpeg 生成合成 CENC 视频，再实际解密封装并完整解码。23 项检查通过，覆盖独立签名向量、SM3、媒体密钥、备用接口 v2 响应、媒体资源 ID 与分集 ID 的区别、取流顺序、请求重试、路线恢复上限、续播、资源释放、取消与临时文件清理。默认不请求站源图片或视频。
-
-2026-10-26 已在 macOS Scripting 验证：App 目录返回 16 部，真实详情返回完整分集；《反派拿捏！第三季》第 2 集由 App 接口返回 1080P 加密媒体和一条备用线路，设备端处理后由 AVPlayer 原生播放，随后自动播放第 3 集。结束验证时已保存第 3 集 0:46 的进度，详情显示「继续第 3 集」。全程没有内嵌网页播放器。
-
-在 Scripting 内运行合成媒体验证，可使用 URL Scheme：
+通过「设置 → 检查播放器」选择本地解码或在线播放。在线播放检查通过匿名红果接口请求一集，静音播放至少一秒，清理临时资源，不写入历史。也可在 Scripting 中使用以下入口。
 
 ```text
+scripting://run/Guo?verifyLive=1
 scripting://run/Guo?verifyMedia=1
+scripting://run/Guo?binge=1
 ```
 
-该验证只在本机生成一秒合成视频，检查实际 Scripting 的签名运算、备用接口响应解码、FFmpeg 加密生成、解密封装与完整解码，结束后清理文件，不请求站源媒体。Scripting 自带 FFmpeg 的本机验证已通过。
-
-可选联网目录与详情文本检查：
+开发机使用 Node.js 22。仓库根目录下执行以下命令，联网测试还需 PATH 中有 FFmpeg。
 
 ```sh
-GUO_LIVE=1 node --test scripts/Guo/tests/check.cjs
-GUO_PROXY=http://127.0.0.1:你的端口 GUO_LIVE=1 node --test scripts/Guo/tests/check.cjs
+cd tools/guo
+npm ci
+npm test
+npm run live
+npm run build
 ```
 
-`GUO_PROXY` 仅让测试通过系统 curl 使用已有 HTTP 代理，不修改系统网络设置。本机仍可能发生 TLS 建连中断；合成数据和媒体测试通过不代表所有站源接口、分集、iPhone / iPad 或画中画已完成验收。
+`npm test` 执行类型检查、离线测试和安装包校验。`npm run live` 另测公开目录、榜单、分类、上新、搜索、详情、评论、弹幕与真实媒体首块音画解码。账号写入、获准下载和系统播放器使用模拟测试，需在有条件的设备上另行验收。`npm run build` 在仓库根目录生成内容相同的 `Guo.zip` 和 `Guo.scripting`，包内不包含开发依赖或本机数据。
 
-## 代码
+## 来源
 
-| 文件 | 用途 |
-| --- | --- |
-| `hongguo.ts`、`parse.ts` | 目录、搜索、详情、取流分派、JSON 与长整数 ID |
-| `sign.ts`、`player_sign.ts` | 基础签名、完整播放签名与 SM3 |
-| `playback_crypto.ts`、`playback_routes.ts` | 备用接口响应、媒体密钥、候选线路、恢复策略 |
-| `prepare_media.ts` | 加密媒体缓冲、FFmpeg 适配、取消及临时文件释放 |
-| `views/Player.tsx` | 原生播放、20 秒停滞检测、自动恢复和进度保存 |
-| `store.ts`、其余 `views/` | 本地状态与原生界面 |
-| `tests/` | 合成数据、媒体、设备组件与可选联网验证 |
-
-数据保存在脚本私有存储 `guo.v1.library`，请求设备标识为 `guo.v1.device`。独立 `tsconfig.json` 避免 Safari 浏览器脚本的 DOM 类型与 Scripting 全局 API 冲突。仓库原有声明文件和其他项目没有为此修改。
+在本仓库 [Guo 1.1](https://github.com/wuyunkang/scripting-scripts/tree/c4e8fec8ab36020e4f9ee140be586fff4ff665d6/scripts/Guo) 上，将 [MyDouyin 红果模式](https://github.com/margbug01/MyDouyin/blob/23cc431ab9755c0df04b481892659eb483e01ddc/guides/hongguo.md) 的交互、目录、账号、播放和媒体处理适配为 Scripting 原生 TSX。保留原有 [guoapp 取流实现参考](https://github.com/Xanerix/guoapp/blob/main/native/core/provider_hongguo_player_sign.go)。随包附 [Apache 2.0](LICENSE)、[上游声明](NOTICE) 及 [openhongguo 0.4.1 的来源、校验值与授权](sdk/README.md)。

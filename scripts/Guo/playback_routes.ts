@@ -15,6 +15,35 @@ export function mediaPlan(variants: MediaVariant[]): MediaSource {
   return { ...choices[0], alternatives: choices.slice(1) }
 }
 
+function unsupported(codec: string): boolean {
+  return /^(bytevc2|vvc|vvc1|vvi1|h266)$/.test(codec.toLowerCase().replace(/[. _-]/g, ''))
+}
+
+export function sdkMedia(result: Row, episodeId: string, agent: string): MediaSource {
+  const playback = object(result.playback)
+  if (string(playback, 'episode_id') !== episodeId) throw new Error('红果返回了其他分集的播放信息')
+  const key = string(object(result.contentKey), 'key')
+  const choices: MediaVariant[] = []
+  let missingKey = false
+  for (const value of list(playback.streams)) {
+    const stream = object(value)
+    if (unsupported(string(stream, 'codec'))) continue
+    const protectedStream = stream.protected ?? playback.protected
+    if (protectedStream && !/^[a-f0-9]{32}$/i.test(key)) { missingKey = true; continue }
+    const quality = Number(string(stream, 'definition').match(/\d+/)?.[0]) ||
+      Math.min(Number(stream.width) || 0, Number(stream.height) || 0)
+    for (const url of [string(stream, 'url'), string(stream, 'backup_url')]) {
+      if (!isHTTP(url)) continue
+      choices.push({
+        url, quality, decryptionKey: protectedStream ? key : undefined, origin: 'app',
+        headers: { Referer: 'https://novel.snssdk.com/', 'User-Agent': agent }
+      })
+    }
+  }
+  if (!choices.length && missingKey) throw new Error('本集媒体密钥暂不可用')
+  return mediaPlan(choices)
+}
+
 export function appMedia(result: Row, episodeId: string, decode: (value: string) => string, agent: string): MediaSource {
   const raw = object(result.data).video_model
   const model = object(typeof raw === 'string' ? parseJSON(raw) : raw)
@@ -27,7 +56,7 @@ export function appMedia(result: Row, episodeId: string, decode: (value: string)
     const row = object(value)
     const meta = object(row.video_meta)
     const codec = string(meta, 'codec_type').toLowerCase()
-    if (codec === 'bytevc2' || string(row, 'gear_des_key').toLowerCase().includes('bytevc2')) continue
+    if (unsupported(codec) || string(row, 'gear_des_key').toLowerCase().includes('bytevc2')) continue
     const addresses = mediaAddresses(row, decode)
     if (!addresses.length) continue
     let key: string | undefined

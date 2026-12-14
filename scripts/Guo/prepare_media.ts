@@ -1,11 +1,13 @@
 import type { AbortSignal } from 'scripting'
 import type { MediaVariant } from './types'
 import { isHTTP } from './parse'
+import { openStream } from './media_stream'
 
 export interface PreparedMedia {
   url: string
   headers: Record<string, string>
   release: () => Promise<void>
+  materialize?: (signal: AbortSignal) => Promise<PreparedMedia>
 }
 
 export function shellQuote(value: string): string {
@@ -21,6 +23,19 @@ export async function prepareMedia(media: MediaVariant, signal: AbortSignal, pro
   if (signal.aborted) throw new Error('请求已取消')
   if (!media.decryptionKey) return { url: media.url, headers: media.headers, release: async () => {} }
   if (!/^[0-9a-f]{32}$/i.test(media.decryptionKey) || !isHTTP(media.url)) throw new Error('红果媒体参数无效')
+  if (typeof HttpServer !== 'undefined' && typeof HttpServer.prototype?.registerAsyncHandler === 'function') {
+    try {
+      const stream = await openStream(media, signal)
+      return { ...stream, materialize: next => prepareFile(media, next, () => {}) }
+    } catch {
+      if (signal.aborted) throw new Error('请求已取消')
+    }
+  }
+  return prepareFile(media, signal, progress)
+}
+
+async function prepareFile(media: MediaVariant, signal: AbortSignal, progress: (message: string) => void): Promise<PreparedMedia> {
+  if (signal.aborted || !media.decryptionKey) throw new Error('请求已取消')
   if (typeof DownloadManager === 'undefined' || typeof Shell === 'undefined') throw new Error('当前 Scripting 缺少本地媒体处理组件')
   const directory = `${FileManager.temporaryDirectory}/guo-playback-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const input = directory + '/input.mp4'

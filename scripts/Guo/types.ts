@@ -24,6 +24,21 @@ export interface Episode {
 export interface DramaDetail {
   drama: Drama
   episodes: Episode[]
+  extras?: DramaExtras
+}
+
+export interface DramaExtras {
+  format: string
+  actors: { id: string; name: string; role: string }[]
+  novel?: { id: string; title: string }
+  score: string
+  heat: number
+  follows: number
+  durations: Record<string, number>
+  album: string
+  season: number
+  multiSeason: boolean
+  canDownload: boolean
 }
 
 export interface Category {
@@ -94,4 +109,5 @@ export interface HistoryEntry {
 export interface Preferences {
   rate: number
   autoNext: boolean
+  danmaku?: boolean
 }

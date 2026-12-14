@@ -1,0 +1,5 @@
+/Guo.scripting binary
+/Guo.zip binary
+/scripts/Guo/** text=auto eol=lf
+/scripts/Guo/sdk/openhongguo.wasm binary
+/tools/guo/** text=auto eol=lf

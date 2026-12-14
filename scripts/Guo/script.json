@@ -1,8 +1,8 @@
 {
   "name": "Guo",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "icon": "play.rectangle.fill",
-  "color": "#e54b4b",
+  "color": "#D93847",
   "runInApp": true,
   "intentInputTypes": [],
   "localizedNames": {
@@ -10,7 +10,7 @@
     "en": "Guo Theater"
   },
   "localizedDescriptions": {
-    "zh": "红果短剧浏览、搜索、选集、追剧与续播",
-    "en": "Browse, search and follow Hongguo dramas."
+    "zh": "看短剧与漫剧，刷剧、追剧、预约和跨季续播",
+    "en": "Discover Hongguo series, binge episodes and resume across seasons."
   }
 }

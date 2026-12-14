@@ -1,0 +1,4 @@
+openhongguo.wasm binary
+wasm_exec.js -text
+GO_LICENSE -text
+LICENSE -text whitespace=-blank-at-eof

@@ -6,8 +6,10 @@ import { dramas, encrypted, errorMessage, loader, mediaAddresses, mergeDramas, n
 import type { Row } from './parse'
 import { queryString } from './sign'
 import { playerHeaders } from './player_sign'
-import { appMedia, backupMedia, mediaPlan } from './playback_routes'
+import { appMedia, backupMedia, mediaPlan, sdkMedia } from './playback_routes'
+import { sdkCall, SdkAccessError } from './sdk'
 import { playbackResponse } from './playback_crypto'
+import { parseExtras } from './extras'
 
 const website = 'https://hongguoduanju.com'
 const appBase = 'https://api5-normal-sinfonlineb.fqnovel.com'
@@ -19,7 +21,7 @@ const categories: Category[] = [
   { id: 'ai_series', title: 'AI 剧', route: 'ai-drama', scene: 'ai_series' }
 ]
 
-function identity(): { deviceId: string; installId: string } {
+export function identity(): { deviceId: string; installId: string } {
   const saved = Storage.get<{ deviceId: string; installId: string }>('guo.v1.device')
   if (saved && numericID(saved.deviceId) && numericID(saved.installId)) return saved
   const generate = () => '1' + Array.from({ length: 18 }, () => Math.floor(Math.random() * 10)).join('')
@@ -81,21 +83,30 @@ async function request(url: string, options: RequestOptions = {}, signal?: Abort
   }
 }
 
-async function appRequest(path: string, payload: Row, signal?: AbortSignal): Promise<Row> {
+export function appGet(path: string, params: Record<string, string>, signal?: AbortSignal) {
+  return appRead(path, undefined, params, signal)
+}
+
+export function appRequest(path: string, payload: Row, signal?: AbortSignal) {
+  return appRead(path, payload, {}, signal)
+}
+
+async function appRead(path: string, payload: Row | undefined, params: Record<string, string>, signal?: AbortSignal): Promise<Row> {
   for (let attempt = 0; ; attempt++) {
     if (attempt) await delay(attempt * 1000, signal)
     try {
-      return await appRequestOnce(path, payload, signal)
+      return await appRequestOnce(path, payload, params, signal)
     } catch (error) {
       if (signal?.aborted || attempt >= 1 || object(error).retryable === false) throw error
     }
   }
 }
 
-async function appRequestOnce(path: string, payload: Row, signal?: AbortSignal): Promise<Row> {
+async function appRequestOnce(path: string, payload: Row | undefined, params: Record<string, string>, signal?: AbortSignal): Promise<Row> {
   const device = identity()
   const now = Date.now()
   const query = queryString({
+    ...params,
     aid: '8662', app_name: 'novelread', version_code: '73532', version_name: '7.3.5.32',
     manifest_version_code: '73532', update_version_code: '73532', channel: 'update_64',
     device_platform: 'android', os: 'android', ssmix: 'a', device_type: '25053RT47C',
@@ -105,11 +116,13 @@ async function appRequestOnce(path: string, payload: Row, signal?: AbortSignal):
   })
   const body = JSON.stringify(payload)
   const text = await requestOnce(`${appBase}${path}?${query}`, {
-    method: 'POST', body,
+    method: payload ? 'POST' : 'GET', body,
     headers: {
       'User-Agent': appAgent, Accept: 'application/json', 'X-XS-From-Web': '0',
       'Sdk-Version': '2', 'Content-Type': 'application/json; charset=utf-8',
-      ...playerHeaders(query, body, device.deviceId, now)
+      ...(payload?.comment_source ? { 'Comment-Source': String(payload.comment_source) } : {}),
+      ...(payload?.server_channel != null ? { 'Server-Channel': String(payload.server_channel) } : {}),
+      ...playerHeaders(query, body || '', device.deviceId, now)
     }
   }, signal)
   let result: Row
@@ -119,7 +132,7 @@ async function appRequestOnce(path: string, payload: Row, signal?: AbortSignal):
   return result
 }
 
-function webRequest(path: string, signal?: AbortSignal): Promise<string> {
+export function webRequest(path: string, signal?: AbortSignal): Promise<string> {
   return request(website + path, {
     headers: { 'User-Agent': webAgent, Referer: website + '/', 'Accept-Language': 'zh-CN,zh;q=0.9' }
   }, signal)
@@ -211,7 +224,9 @@ async function detail(drama: Drama, signal?: AbortSignal): Promise<DramaDetail> 
   if (cached && cached.expires > Date.now()) return cached.value
   let value: DramaDetail
   try {
-    value = parseAppDetail(await appRequest('/novel/player/video_detail/v1/', { series_id: drama.sourceId }, signal), drama)
+    const raw = await appRequest('/novel/player/video_detail/v1/', { series_id: drama.sourceId }, signal)
+    value = parseAppDetail(raw, drama)
+    value.extras = parseExtras(raw, drama.sourceId)
   } catch (error) {
     if (signal?.aborted) throw error
     value = parseWebDetail(await webRequest(`/detail?series_id=${drama.sourceId}`, signal), drama)
@@ -225,9 +240,20 @@ function decode(value: string): string {
   return Data.fromBase64String(value)?.toRawString() || ''
 }
 
+export async function resolveSDKMedia(episodeId: string, signal?: AbortSignal): Promise<MediaSource> {
+  if (!numericID(episodeId)) throw new Error('无效分集 ID')
+  return sdkMedia(await sdkCall('resolvePlayback', [episodeId], signal), episodeId, webAgent)
+}
+
 async function resolve(drama: Drama, episode: Episode, signal?: AbortSignal): Promise<MediaSource> {
   if (!numericID(drama.sourceId) || !numericID(episode.id)) throw new Error('无效分集 ID')
   const failures: string[] = []
+  try {
+    return await resolveSDKMedia(episode.id, signal)
+  } catch (error) {
+    if (signal?.aborted || error instanceof SdkAccessError) throw error
+    failures.push(`SDK：${errorMessage(error)}`)
+  }
   try {
     const result = await appRequest('/novel/player/video_model/v1/', {
       video_id: episode.id, content_type: 1,

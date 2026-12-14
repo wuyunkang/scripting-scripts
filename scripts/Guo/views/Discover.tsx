@@ -1,87 +1,218 @@
-import { AbortController, Button, HStack, Picker, ScrollView, Spacer, Text, VStack, useEffect, useRef, useState } from 'scripting'
-import type { CatalogCursor, Drama } from '../types'
-import { hongguo } from '../hongguo'
-import { DramaGrid, Loading, Notice } from '../components'
-import { errorMessage, mergeDramas } from '../parse'
+import {
+  AbortController,
+  Button,
+  HStack,
+  Image,
+  NavigationLink,
+  ScrollView,
+  Spacer,
+  Text,
+  VStack,
+  useEffect,
+  useState
+} from 'scripting'
+import { feed, interleave, snapshot, type Channel, type PosterItem } from '../catalog'
+import { DramaGrid, Loading, Notice, PosterTile } from '../components'
+import { seriesBatch } from '../extras_api'
+import { binge } from '../binge'
+import { shortcut } from '../shortcuts'
+import { useLibrary } from '../store'
 import { theme } from '../theme'
+import { FilterView, RankingView, ReleaseView } from './CatalogBrowse'
+import { Choices, Footer, usePage } from './CatalogPage'
+
+const channels = ['双星', '推荐', '真人剧', '漫剧', 'AI 剧', '追剧'] as const
+type Mode = (typeof channels)[number]
+const tabItems = channels.map(name => ({ id: name, name }))
+const count = 4
 
 export function DiscoverView() {
-  const [categoryId, setCategoryId] = useState(hongguo.categories[0].id)
-  const [items, setItems] = useState<Drama[]>([])
-  const [cursor, setCursor] = useState<CatalogCursor | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [warning, setWarning] = useState('')
-  const [revision, setRevision] = useState(0)
-  const controller = useRef<AbortController | null>(null)
-  const busy = useRef(false)
-  const previousCategory = useRef(categoryId)
-  const failedCursor = useRef<CatalogCursor | null>(null)
-  const category = hongguo.categories.find(item => item.id === categoryId)!
-
-  async function load(next: CatalogCursor | null) {
-    if (busy.current) return
-    busy.current = true
-    const request = new AbortController()
-    controller.current = request
-    setLoading(true)
-    setError('')
-    try {
-      const page = await hongguo.catalog(category, next, request.signal)
-      if (request.signal.aborted) return
-      setItems(old => next ? mergeDramas(old, page.items) : page.items)
-      setCursor(page.next)
-      setWarning(page.warning || (next?.transport === 'web' ? '当前显示网页目录' : ''))
-    } catch (error) {
-      if (!request.signal.aborted) {
-        failedCursor.current = next
-        setError(errorMessage(error))
-      }
-    } finally {
-      if (!request.signal.aborted) { busy.current = false; setLoading(false) }
-    }
-  }
-
-  useEffect(() => {
-    controller.current?.abort()
-    busy.current = false
-    if (previousCategory.current !== categoryId) {
-      setItems([])
-      setCursor(null)
-      setWarning('')
-    }
-    previousCategory.current = categoryId
-    void load(null)
-    return () => { controller.current?.abort() }
-  }, [categoryId, revision])
-
+  const [mode, setMode] = useState<Mode>('双星')
   return (
-    <ScrollView navigationTitle="红果鉴" background={theme.background}>
-      <VStack alignment="leading" spacing={16} padding={{ top: 12, bottom: 24 }}>
-        <VStack padding={{ leading: 16, trailing: 16 }}>
-        <VStack alignment="leading" spacing={8} padding={20} background={theme.soft}
-          clipShape={{ type: 'rect', cornerRadius: 22 }} frame={{ maxWidth: 'infinity', alignment: 'leading' }}>
-          <Text font="caption" fontWeight="bold" foregroundStyle={theme.accent}>红果 · 随身剧场</Text>
-          <Text font="title2" fontWeight="bold" foregroundStyle={theme.text}>好故事，接着看。</Text>
-          <Text font="subheadline" foregroundStyle={theme.secondary}>发现新剧，把喜欢的故事放进追剧单。</Text>
-        </VStack>
-        </VStack>
-        <Picker title="分类" value={categoryId} onChanged={setCategoryId} pickerStyle="segmented" padding={{ leading: 16, trailing: 16 }}>
-          {hongguo.categories.map(item => <Text key={item.id} tag={item.id}>{item.title}</Text>)}
-        </Picker>
-        <HStack padding={{ leading: 20, trailing: 20 }}>
-          <Text font="headline">{category.title}</Text>
-          <Text font="caption" foregroundStyle={theme.secondary}>{items.length ? `已加载 ${items.length} 部` : '按上线时间'}</Text>
-          <Spacer />
-          <Button systemImage="arrow.clockwise" title="刷新" labelStyle="iconOnly" action={() => setRevision(value => value + 1)} />
+    <ScrollView navigationTitle="红果鉴" navigationBarTitleDisplayMode="inline" background={theme.background}>
+      <VStack spacing={16} padding={{ top: 10, bottom: 28 }}>
+        <HStack spacing={10} padding={{ horizontal: 16 }}>
+          {[
+            { title: '榜单', symbol: 'chart.bar.fill', destination: <RankingView /> },
+            { title: '分类', symbol: 'square.grid.2x2.fill', destination: <FilterView /> },
+            { title: '上新', symbol: 'calendar', destination: <ReleaseView /> }
+          ].map(entry => (
+            <NavigationLink key={entry.title} destination={entry.destination} buttonStyle="plain">
+              <HStack
+                spacing={6}
+                padding={{ vertical: 12 }}
+                frame={{ maxWidth: 'infinity' }}
+                background={theme.card}
+                clipShape={{ type: 'rect', cornerRadius: 14 }}
+              >
+                <Image systemName={entry.symbol} foregroundStyle={theme.accent} />
+                <Text font="subheadline" fontWeight="semibold">
+                  {entry.title}
+                </Text>
+              </HStack>
+            </NavigationLink>
+          ))}
         </HStack>
-        {warning ? <Notice message={warning} /> : null}
-        <DramaGrid items={items} />
-        {loading ? <Loading /> : null}
-        {error ? <Notice message={error} retry={() => { void load(failedCursor.current) }} /> : null}
-        {!loading && !error && cursor ? <Button title="加载更多" action={() => { void load(cursor) }} buttonStyle="bordered" frame={{ maxWidth: 'infinity' }} /> : null}
-        {!loading && !error && !cursor ? <Notice message={items.length ? '已经到底了' : '该分类暂无剧集'} /> : null}
+        <Choices items={tabItems} value={mode} onChange={id => setMode(id as Mode)} />
+        {mode === '双星' ? (
+          <Orbit focus={setMode} />
+        ) : mode === '追剧' ? (
+          <Following />
+        ) : (
+          <ChannelGrid key={mode} name={mode} />
+        )}
       </VStack>
     </ScrollView>
   )
+}
+
+function useChannel(name: Channel) {
+  return usePage(
+    name,
+    (cursor, signal) => feed(name, cursor, signal),
+    () => snapshot(name)
+  )
+}
+
+// 首屏和可见的新页先显示封面，再异步补齐热度。失败不阻塞浏览。
+function useHeat(items: PosterItem[]) {
+  const [heat, setHeat] = useState<Record<string, string>>({})
+  const key = items.map(x => x.id).join(',')
+  useEffect(() => {
+    const ids = items.filter(x => !heat[x.id]).map(x => x.sourceId)
+    if (!ids.length) return
+    const ctrl = new AbortController()
+    async function fill() {
+      for (let i = 0; i < ids.length; i += 10) {
+        const group = await seriesBatch(ids.slice(i, i + 10), ctrl.signal)
+        if (ctrl.signal.aborted) return
+        const notes: Record<string, string> = {}
+        for (const { drama, extras } of group) {
+          if (extras.heat > 0)
+            notes[drama.id] = (extras.heat >= 10000 ? (extras.heat / 10000).toFixed(1) + '万' : extras.heat) + '热度'
+        }
+        setHeat(old => ({ ...old, ...notes }))
+      }
+    }
+    void fill().catch(() => {})
+    return () => ctrl.abort()
+  }, [key])
+  return items.map(x => (heat[x.id] ? { ...x, heatNote: heat[x.id] } : x))
+}
+
+function useWing(name: '真人剧' | '漫剧') {
+  const state = useChannel(name)
+  const [start, setStart] = useState(0)
+  const items = state.data.items.slice(start, start + count)
+  const hasMore = start + count < state.data.items.length || !!state.data.next
+  async function advance() {
+    const nextStart = start + items.length
+    if (nextStart + count > state.data.items.length && state.data.next) {
+      const page = await state.more()
+      if (page?.items.length || nextStart < state.data.items.length) setStart(nextStart)
+    } else if (nextStart < state.data.items.length) setStart(nextStart)
+  }
+  function refresh() {
+    setStart(0)
+    void state.refresh()
+  }
+  return { state, items, hasMore, advance, refresh }
+}
+
+function Orbit({ focus }: { focus: (mode: Mode) => void }) {
+  const real = useWing('真人剧')
+  const comic = useWing('漫剧')
+  const items = useHeat(interleave(real.items, comic.items))
+  const loading = real.state.loading || comic.state.loading
+  const hasMore = real.hasMore || comic.hasMore
+  const wings = [real, comic]
+  return (
+    <VStack
+      spacing={12}
+      padding={{ horizontal: 16 }}
+      toolbar={{
+        topBarTrailing: (
+          <HStack spacing={14}>
+            <Button
+              title="刷剧"
+              systemImage="play.fill"
+              keyboardShortcut={shortcut('change')}
+              action={() => void binge(items)}
+              disabled={!items.length}
+            />
+            <Button
+              title={hasMore ? '换一批' : '刷新'}
+              systemImage="arrow.triangle.2.circlepath"
+              disabled={loading}
+              action={() =>
+                wings.forEach(x => {
+                  if (hasMore) void x.advance()
+                  else x.refresh()
+                })
+              }
+            />
+          </HStack>
+        )
+      }}
+    >
+      <HStack spacing={12} alignment="top">
+        {(['真人剧', '漫剧'] as const).map((name, i) => {
+          const wing = wings[i]
+          const visible = items.filter(x => real.items.some(y => y.id === x.id) === (i === 0))
+          return (
+            <VStack key={name} spacing={14} frame={{ maxWidth: 'infinity' }}>
+              <Button buttonStyle="plain" action={() => focus(name)}>
+                <HStack spacing={5}>
+                  <Image systemName={i ? 'sparkles' : 'film.fill'} foregroundStyle={i ? '#8061d0' : theme.accent} />
+                  <Text font="headline">{name}</Text>
+                  <Image systemName="chevron.right" font="caption2" foregroundStyle={theme.secondary} />
+                  <Spacer />
+                </HStack>
+              </Button>
+              {visible.map(drama => (
+                <PosterTile key={drama.id} drama={drama} />
+              ))}
+              {wing.state.loading && !visible.length ? <Loading title="加载中" /> : null}
+              {wing.state.error ? <Notice message={wing.state.error} retry={() => void wing.state.retry()} /> : null}
+            </VStack>
+          )
+        })}
+      </HStack>
+    </VStack>
+  )
+}
+
+function ChannelGrid({ name }: { name: Channel }) {
+  const state = useChannel(name)
+  const items = useHeat(state.data.items)
+  return (
+    <VStack spacing={14}>
+      <HStack spacing={18} padding={{ horizontal: 16 }}>
+        <Button
+          title="刷剧"
+          systemImage="play.fill"
+          keyboardShortcut={shortcut('change')}
+          action={() => void binge(items)}
+          disabled={!items.length}
+        />
+        <Spacer />
+        <Button
+          title="刷新"
+          systemImage="arrow.clockwise"
+          action={() => void state.refresh()}
+          disabled={state.loading}
+        />
+      </HStack>
+      {state.data.warning ? <Notice message={state.data.warning} /> : null}
+      <DramaGrid items={items} />
+      <Footer state={state} />
+    </VStack>
+  )
+}
+
+function Following() {
+  const { follows } = useLibrary()
+  const items = follows.map(x => x.drama)
+  if (!items.length) return <Notice message="还没有追剧" />
+  return <DramaGrid items={items} />
 }
