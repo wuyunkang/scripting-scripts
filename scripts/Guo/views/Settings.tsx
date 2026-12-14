@@ -158,7 +158,7 @@ export function SettingsView() {
           }
         />
       </Section>
-      <Section footer={<Text>红果鉴 2.1.0</Text>}>
+      <Section footer={<Text>红果鉴 2.1.1</Text>}>
         <Menu title={checking ? '正在检查…' : '检查播放器'} systemImage="play.rectangle" disabled={checking}>
           <Button title="在线播放" action={() => check(verifyOnline)} />
           <Button title="本地解码" action={() => check(verifyMediaEngine)} />

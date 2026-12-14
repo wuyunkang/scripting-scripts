@@ -1,4 +1,4 @@
-# 红果鉴 2.1
+# 红果鉴 2.1.1
 
 [在 Scripting 中安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fraw.githubusercontent.com%2Fwuyunkang%2Fscripting-scripts%2Fmain%2FGuo.zip%22%5D) · [下载 Guo.scripting](https://raw.githubusercontent.com/wuyunkang/scripting-scripts/main/Guo.scripting) · [下载 ZIP](https://raw.githubusercontent.com/wuyunkang/scripting-scripts/main/Guo.zip)
 
@@ -22,6 +22,8 @@
 默认外接键盘快捷键为 ↑/↓ 或 W/S 切换，N 换剧，C 追剧，X 评论，E 选集，Shift+E 下一季，V 下载，J 清屏，B 弹幕。打开选集后用方向键定位，回车播放，Esc 返回。
 
 ## 账号与网络
+
+在「设置 → 登录红果」打开官方扫码或验证码登录页。小屏设备可以双指放大登录窗口。
 
 - 公开内容可匿名浏览。登录通过红果官网完成，凭据由本机钥匙串保存。拉取云端记录会合并到本地。双向同步默认关闭，开启后才会自动提交新增追剧、预约变更和播放进度。单条进度上传和发送弹幕由用户主动操作。清空本机历史不会删除云端记录。
 - 站源优先使用红果接口。普通取流故障依次尝试原有 App、官网及旧版备用接口 `djapi.999888456.xyz`。调用备用接口时会发送剧集、分集编号和播放参数，不附带红果登录凭据。SDK 明确要求登录、验证或官方授权时停止。

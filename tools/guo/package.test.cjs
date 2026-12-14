@@ -35,7 +35,7 @@ test('安装包可复现，脚本直接位于根目录，依赖完整，不含�
   )
   const manifest = JSON.parse(Buffer.from(files['script.json']).toString())
   assert.equal(manifest.name, 'Guo')
-  assert.equal(manifest.version, '2.1.0')
+  assert.equal(manifest.version, '2.1.1')
   assert.equal(manifest.version, require('./package.json').version)
   assert.ok(
     Buffer.from(files['views/Settings.tsx'])

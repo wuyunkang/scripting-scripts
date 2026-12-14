@@ -149,22 +149,52 @@ export async function authorize(cookie: string) {
   epoch++
 }
 
+// 官网根据布局宽度选择移动版。仅改首页原有的 viewport，让窄屏也能显示官方登录入口。
+const homeOnly = `if (location.protocol !== 'https:' || location.pathname !== '/' ||
+  !['hongguoduanju.com', 'www.hongguoduanju.com'].includes(location.hostname)) return`
+const loginLayout = `(() => {
+  ${homeOnly}
+  const content = 'width=1360, user-scalable=yes'
+  const apply = () => {
+    for (const tag of document.querySelectorAll('meta[name="viewport"]')) {
+      if (tag.content !== content) tag.content = content
+    }
+  }
+  const observer = new MutationObserver(apply)
+  observer.observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:['content']})
+  apply()
+  setTimeout(() => observer.disconnect(), 10000)
+})()`
+const openLogin = `(() => {
+  ${homeOnly}
+  let attempts = 0
+  function open() {
+    if (document.querySelector('[class*="login-dialog"]')) return
+    const button = Array.from(document.querySelectorAll('button')).find(item =>
+      item.offsetWidth > 0 && item.textContent.trim() === '登录')
+    if (button) button.click()
+    else if (++attempts < 12) setTimeout(open, 250)
+  }
+  open()
+})()`
+
 export async function login(): Promise<void> {
-  const web = new WebViewController({ ephemeral: true, preferredContentMode: 'desktop' })
+  const web = new WebViewController({
+    ephemeral: true,
+    preferredContentMode: 'desktop',
+    ignoresViewportScaleLimits: true
+  })
   web.onNavigationAction = a =>
     !a.isMainFrame || /^https:\/\/(?:(?:www\.)?hongguoduanju\.com|security\.snssdk\.com)\//.test(a.url || '')
       ? 'allow'
       : 'cancel'
   let timer: ReturnType<typeof setInterval> | undefined
   try {
+    await web.addUserScript({ source: loginLayout, injectionTime: 'documentStart', forMainFrameOnly: true })
     const started = web.loadURL(website)
     const shown = web.present({ navigationTitle: '登录红果' })
     if (await started) {
-      await web
-        .evaluateJavaScript(
-          "if(location.hostname==='hongguoduanju.com') Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='登录')?.click()"
-        )
-        .catch(() => {})
+      await web.evaluateJavaScript(openLogin).catch(() => {})
       timer = setInterval(() => {
         void web
           .getCookies(website)
