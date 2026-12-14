@@ -218,6 +218,10 @@ async function search(value: string, signal?: AbortSignal): Promise<SearchResult
 
 const detailCache = new Map<string, { value: DramaDetail; expires: number }>()
 
+export function invalidateDetail(drama: Drama) {
+  detailCache.delete(drama.id)
+}
+
 async function detail(drama: Drama, signal?: AbortSignal): Promise<DramaDetail> {
   if (!numericID(drama.sourceId)) throw new Error('无效剧集 ID')
   const cached = detailCache.get(drama.id)

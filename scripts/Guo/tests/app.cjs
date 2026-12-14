@@ -22,7 +22,7 @@ test('首页保留独立 Guo 身份，五个入口，启动不会后台自动刷
   assert.equal(state.players.length, 0)
   assert.equal(state.calls.length, 0)
   assert.equal(require('../script.json').name, 'Guo')
-  assert.equal(require('../script.json').version, '2.0.0')
+  assert.equal(require('../script.json').version, '2.1.0')
 })
 test('剧集文件只展示红果脚本保存的本地视频，不跟随链接', async () => {
   const { load, context } = runtime()

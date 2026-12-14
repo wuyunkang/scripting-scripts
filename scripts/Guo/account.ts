@@ -4,8 +4,8 @@ import { identity } from './hongguo'
 import { numericID, object, parseJSON, string, type Row } from './parse'
 import { playerHeaders } from './player_sign'
 import { queryString } from './sign'
-import { favorites, history, reservations, type Call } from './cloud'
-import { mergeCloud } from './store'
+import { favorites, history, mergedHistory, reservations, type Call } from './cloud'
+import { library, mergeCloud } from './store'
 
 type Session = { account: { name: string; id: string }; cookie: string }
 const website = 'https://hongguoduanju.com/'
@@ -21,6 +21,7 @@ const allowed = new Set([
 ])
 let epoch = 0
 export let cooldown = 0
+class ProfileUnavailable extends Error {}
 
 export function loginHeader(cookies: { domain: string; name: string; value: string }[]) {
   const kept = cookies.filter(
@@ -41,6 +42,8 @@ export function currentAccount() {
 function requestFor(cookie: string, generation = epoch): Call {
   return async (path, params, payload) => {
     if (generation !== epoch) throw Error('账号已切换')
+    const reporting = path.includes('/read_history/update/') || path.includes('/read_progress/upload/')
+    if (reporting && Date.now() < cooldown) throw Error('请求频繁，稍后再试')
     if (!/^\/(?:reading\/|novel\/commentapi\/)[\w/]+$/.test(path)) throw Error('账号请求路径无效')
     const dev = identity()
     const now = Date.now()
@@ -96,6 +99,8 @@ function requestFor(cookie: string, generation = epoch): Call {
     }).catch(() => {
       throw Error('红果账号网络异常，请稍后重试')
     })
+    if (!result.ok && path === '/reading/user/info/v1/' && (result.status === 404 || result.status >= 500))
+      throw new ProfileUnavailable('红果账号资料接口暂不可用')
     if (!result.ok) throw Error('红果账号请求失败（HTTP ' + result.status + '）')
     const text = await result.text()
     if (generation !== epoch) throw Error('账号已切换')
@@ -107,7 +112,13 @@ function requestFor(cookie: string, generation = epoch): Call {
       throw Error('无法读取红果账号响应')
     }
     const code = string(row, 'code', 'status_code') || string(object(row.BaseResp), 'StatusCode')
-    if (code === '100') cooldown = Date.now() + 90000
+    if (code === '100' && reporting) {
+      const seconds =
+        Number(object(row.data).min_ban_time) ||
+        Number(string(row, 'message').match(/min_ban_time"?\s*[:=]\s*(\d+)/)?.[1])
+      const wait = seconds > 0 ? Math.min(600, Math.max(30, seconds)) : 90
+      cooldown = Math.max(cooldown, Date.now() + wait * 1000)
+    }
     if (code !== '0' || Number(object(row.BaseResp).StatusCode || 0) !== 0)
       throw Error(code === '100' ? '请求频繁，稍后再试' : '账号请求未获确认，请重新登录或稍后再试')
     return object(row.data)
@@ -120,7 +131,11 @@ export function authenticated() {
 }
 
 export async function authorize(cookie: string) {
-  const data = await requestFor(cookie)('/reading/user/info/v1/')
+  const call = requestFor(cookie)
+  const data = await call('/reading/user/info/v1/').catch(error => {
+    if (!(error instanceof ProfileUnavailable)) throw error
+    return call('/reading/user/info/v')
+  })
   const id = string(data, 'biz_user_id')
   if (data.is_login === false || !id || id === '0') throw Error('请先用红果 App 开通账号后重新登录')
   const account = { id, name: string(data, 'user_name', 'name') || '红果用户' }
@@ -171,6 +186,7 @@ export async function login(): Promise<void> {
 export function logout() {
   if (!Keychain.remove(vault)) throw Error('未能清除登录')
   epoch++
+  cooldown = 0
   Storage.set('guo.cloud.enabled', false)
 }
 
@@ -234,7 +250,10 @@ export async function sync() {
       ...(waiting.status === 'fulfilled' ? waiting.value : []),
       ...(online.status === 'fulfilled' ? online.value : [])
     ],
-    history: viewed.flatMap(v => (v.status === 'fulfilled' ? v.value : []))
+    history: mergedHistory(
+      viewed.flatMap(v => (v.status === 'fulfilled' ? v.value : [])),
+      library().history
+    )
   }
   mergeCloud(shelf)
   const failed = ['追剧', '待上线', '已上线', '短剧历史', '专辑历史', '单集历史'].filter(

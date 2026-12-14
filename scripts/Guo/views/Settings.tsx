@@ -125,6 +125,12 @@ export function SettingsView() {
           onChanged={autoNext => perform(() => setPreferences({ ...prefs, autoNext }))}
         />
         <Toggle
+          title="自动连播下一季"
+          disabled={!prefs.autoNext}
+          value={prefs.autoNextSeason !== false}
+          onChanged={autoNextSeason => perform(() => setPreferences({ ...prefs, autoNextSeason }))}
+        />
+        <Toggle
           title="显示弹幕"
           value={!!prefs.danmaku}
           onChanged={danmaku => perform(() => setPreferences({ ...prefs, danmaku }))}
@@ -152,7 +158,7 @@ export function SettingsView() {
           }
         />
       </Section>
-      <Section footer={<Text>红果鉴 2.0.0</Text>}>
+      <Section footer={<Text>红果鉴 2.1.0</Text>}>
         <Menu title={checking ? '正在检查…' : '检查播放器'} systemImage="play.rectangle" disabled={checking}>
           <Button title="在线播放" action={() => check(verifyOnline)} />
           <Button title="本地解码" action={() => check(verifyMediaEngine)} />

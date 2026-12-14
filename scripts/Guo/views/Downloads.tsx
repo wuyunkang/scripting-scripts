@@ -1,7 +1,7 @@
 import { Button, HStack, List, ProgressView, Section, Spacer, Text, useEffect, useState } from 'scripting'
 import { perform, Notice } from '../components'
 import { errorMessage } from '../parse'
-import { jobs, watchJobs, resume, pause, cancel } from '../downloads'
+import { batches, cancelBatch, jobs, watchJobs, resume, pause, cancel } from '../downloads'
 
 type FileEntry = { title: string; name: string; path: string }
 
@@ -44,9 +44,16 @@ export function DownloadsView() {
   }, [queue.length])
   return (
     <List navigationTitle="下载管理" listStyle="insetGroup">
-      {queue.length ? (
-        <Section header={<Text>下载任务 · {queue.length}</Text>}>
-          {queue.map(job => (
+      {batches(queue).map(batch => (
+        <Section
+          key={batch.id}
+          header={
+            <Text>
+              {batch.total > 1 ? batch.title + ' · 剩余 ' + batch.remaining + '/' + batch.total + ' 集' : '下载任务'}
+            </Text>
+          }
+        >
+          {batch.tasks.map(job => (
             <HStack key={job.key}>
               {job.status === 'running' ? <ProgressView /> : null}
               <Text lineLimit={1}>{job.title}</Text>
@@ -70,8 +77,20 @@ export function DownloadsView() {
               />
             </HStack>
           ))}
+          {batch.remaining > 1 ? (
+            <Button
+              title="取消本批下载"
+              role="destructive"
+              action={() =>
+                perform(async () => {
+                  if (await Dialog.confirm('取消《' + batch.title + '》剩余下载？已下载的文件会保留。'))
+                    cancelBatch(batch.id)
+                })
+              }
+            />
+          ) : null}
         </Section>
-      ) : null}
+      ))}
       {error ? (
         <Notice message={error} />
       ) : !files ? (

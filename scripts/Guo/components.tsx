@@ -47,14 +47,14 @@ export function Poster({ drama, width = 72 }: { drama: Drama; width?: number }) 
   )
 }
 
-export function DramaRow({ drama, subtitle }: { drama: Drama; subtitle?: string }) {
+export function DramaRow({ drama, subtitle, title }: { drama: Drama; subtitle?: string; title?: string }) {
   const metadata = [drama.category === '短剧' ? '' : drama.category, drama.remark].filter(Boolean).join(' · ')
   return (
     <HStack spacing={14} padding={{ top: 5, bottom: 5 }}>
       <Poster drama={drama} width={60} />
       <VStack alignment="leading" spacing={7}>
         <Text font="headline" foregroundStyle={theme.text} lineLimit={2}>
-          {drama.title}
+          {title || drama.title}
         </Text>
         {metadata ? (
           <Text font="caption" foregroundStyle={theme.secondary} lineLimit={1}>

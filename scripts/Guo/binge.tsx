@@ -17,12 +17,23 @@ import type { Drama } from './types'
 import { BingeQueue, parseLink, type LoadPage } from './queue'
 import { hongguo } from './hongguo'
 import { DetailView } from './views/Detail'
+import type { DisplayMode, ScreenMode } from './views/Player'
 import { Loading, Notice, perform } from './components'
 import { errorMessage } from './parse'
 import { theme } from './theme'
 import { shortcut } from './shortcuts'
 
-function Session({ seed, start, scope }: { seed: Drama[]; start: number; scope: string }) {
+function Session({
+  seed,
+  start,
+  scope,
+  display
+}: {
+  seed: Drama[]
+  start: number
+  scope: string
+  display: DisplayMode
+}) {
   const [queue] = useState(() => new BingeQueue(seed, start))
   const [current, setCurrent] = useState(queue.current)
   const [loading, setLoading] = useState(false)
@@ -85,6 +96,7 @@ function Session({ seed, start, scope }: { seed: Drama[]; start: number; scope: 
           key={current.id}
           initial={current}
           compact
+          display={display}
           autoPlay
           bindControls={bind}
           onSwipe={d => void step(d)}
@@ -92,7 +104,15 @@ function Session({ seed, start, scope }: { seed: Drama[]; start: number; scope: 
       ) : (
         <Spacer />
       )}
-      <HStack padding={{ horizontal: 16, vertical: 10 }} spacing={14} background={theme.card}>
+      <HStack
+        padding={display.mode === 'inline' ? { horizontal: 16, vertical: 10 } : 0}
+        spacing={14}
+        background={theme.card}
+        frame={display.mode === 'inline' ? undefined : { height: 0 }}
+        opacity={display.mode === 'inline' ? 1 : 0}
+        accessibilityHidden={display.mode !== 'inline'}
+        allowsHitTesting={display.mode === 'inline'}
+      >
         <Button
           title="上一个"
           labelStyle="iconOnly"
@@ -135,21 +155,24 @@ function Session({ seed, start, scope }: { seed: Drama[]; start: number; scope: 
 export function BingeView({ seed, start, close }: { seed: Drama[]; start: number; close?: () => void }) {
   const dismiss = Navigation.useDismiss()
   const [scope, setScope] = useState('all')
+  const [mode, setMode] = useState<ScreenMode>('inline')
   const scopes = [{ id: 'all', title: '全部' }, ...hongguo.categories]
   return (
-    <VStack spacing={0} tint={theme.accent} background={theme.background}>
-      <HStack padding={{ horizontal: 16, vertical: 8 }}>
-        <Button title="关闭刷剧" labelStyle="iconOnly" systemImage="xmark" action={close || dismiss} />
-        <Spacer />
-        <Text font="headline">刷剧</Text>
-        <Spacer />
-        <Menu title={scopes.find(c => c.id === scope)?.title || '全部'} systemImage="slider.horizontal.3">
-          {scopes.map(c => (
-            <Button key={c.id} title={c.title} action={() => setScope(c.id)} />
-          ))}
-        </Menu>
-      </HStack>
-      <Session key={scope} seed={scope === 'all' ? seed : []} start={start} scope={scope} />
+    <VStack spacing={0} tint={theme.accent} background={mode === 'inline' ? theme.background : 'black'}>
+      {mode === 'inline' ? (
+        <HStack padding={{ horizontal: 16, vertical: 8 }}>
+          <Button title="关闭刷剧" labelStyle="iconOnly" systemImage="xmark" action={close || dismiss} />
+          <Spacer />
+          <Text font="headline">刷剧</Text>
+          <Spacer />
+          <Menu title={scopes.find(c => c.id === scope)?.title || '全部'} systemImage="slider.horizontal.3">
+            {scopes.map(c => (
+              <Button key={c.id} title={c.title} action={() => setScope(c.id)} />
+            ))}
+          </Menu>
+        </HStack>
+      ) : null}
+      <Session key={scope} seed={scope === 'all' ? seed : []} start={start} scope={scope} display={{ mode, setMode }} />
     </VStack>
   )
 }

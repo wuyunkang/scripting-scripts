@@ -8,6 +8,9 @@ import { prepareMedia } from './prepare_media'
 
 type Job = {
   key: string
+  batch?: string
+  batchTitle?: string
+  batchTotal?: number
   title: string
   series: string
   episode: string
@@ -43,6 +46,30 @@ function mark(id: string, status: Job['status']) {
 export function cancel(id: string) {
   if (current?.key === id) current.task.abort()
   commit(jobs().filter(row => row.key !== id))
+}
+
+export function batches(queue: Job[]) {
+  const grouped = new Map<string, { id: string; title: string; total: number; remaining: number; tasks: Job[] }>()
+  for (const task of queue) {
+    const id = task.batch || task.key
+    const group = grouped.get(id) || {
+      id,
+      title: task.batchTitle || task.title,
+      total: task.batchTotal || 1,
+      remaining: 0,
+      tasks: [] as Job[]
+    }
+    group.tasks.push(task)
+    group.remaining++
+    grouped.set(id, group)
+  }
+  return Array.from(grouped.values())
+}
+
+export function cancelBatch(id: string) {
+  const remaining = jobs().filter(task => (task.batch || task.key) !== id)
+  if (current && !remaining.some(job => job.key === current?.key)) current.task.abort()
+  commit(remaining)
 }
 export function pause(id: string) {
   if (current?.key === id) current.task.abort()
@@ -139,6 +166,12 @@ export async function enqueue(
     }
   }
   if (count) {
+    const batch = UUID.string()
+    for (const task of next.slice(-count)) {
+      task.batch = batch
+      task.batchTitle = detail.drama.title
+      task.batchTotal = count
+    }
     commit(next)
     launch()
   }

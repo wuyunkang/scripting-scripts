@@ -23,6 +23,32 @@ function setup() {
   hongguo.resolve = async () => ({ url: 'https://example.test/source', headers: {} })
   return { api, sample, seen, context, hongguo, state }
 }
+test('整剧下载按批统计，取消余下任务不会移除已经保存的集或无关剧集', async () => {
+  const { api, sample, hongguo, seen } = setup()
+  const d = sample(1)
+  let unblock
+  const real = hongguo.resolve
+  hongguo.resolve = async (drama, episode, ...args) => {
+    if (episode.number === 2 && drama.sourceId === '1')
+      await new Promise(resolve => {
+        unblock = resolve
+      })
+    return real(drama, episode, ...args)
+  }
+  await api.enqueue(d, 'series', undefined, [d, sample(2)])
+  await api.enqueue(sample(3), 'season')
+  await new Promise(resolve => setImmediate(resolve))
+  const batches = api.batches(api.jobs())
+  assert.equal(batches.length, 2)
+  assert.equal(batches[0].total, 4)
+  assert.equal(batches[0].remaining, 3)
+  api.cancelBatch(batches[0].id)
+  unblock()
+  await api.finished()
+  assert.equal(seen.length, 3)
+  assert.equal(seen.filter(file => file.includes('剧3')).length, 2)
+  assert.equal(api.jobs().length, 0)
+})
 test('下载全系列仅加入已上线可下载分集，重复点击去重，跳过已存在文件', async () => {
   const { api, sample, seen, state } = setup()
   state.files.set('/local/红果/剧1-1/第001集.mp4', true)

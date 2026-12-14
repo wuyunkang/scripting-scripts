@@ -17,7 +17,7 @@ import {
 } from 'scripting'
 import type { Drama, DramaDetail, Episode, WatchStatus } from '../types'
 import type { Season } from '../extras'
-import { matchesHistory, nextSeason, startingEpisode } from '../extras'
+import { cycleSeason, matchesHistory, nextSeason, startingEpisode } from '../extras'
 import { relatedFor, seasonsFor } from '../extras_api'
 import { Preloader } from '../extras_media'
 import { enqueue } from '../downloads'
@@ -37,12 +37,14 @@ import {
 import { theme } from '../theme'
 import { moveCursor, shortcut } from '../shortcuts'
 import { binge } from '../binge'
-import { PlayerView } from './Player'
+import { markFollowSeen } from '../follow_updates'
+import { PlayerView, type DisplayMode, type ScreenMode } from './Player'
 import { ActorView } from './CatalogActor'
 import { DanmakuPanel, Discussion, useTimeline } from './ExtraComments'
 
 type DetailProps = {
   initial: Drama
+  display?: DisplayMode
   autoPlay?: boolean
   compact?: boolean
   startEpisodeId?: string
@@ -51,23 +53,33 @@ type DetailProps = {
 }
 
 export function DetailView(props: DetailProps) {
-  const [replacement, replace] = useState<{ drama: Drama; first: boolean } | null>(null)
+  // 剧集内容按季重建，显示模式由本次观看会话持有，刷剧时再交给外层队列。
+  const [{ replacement, mode }, update] = useState<{
+    replacement?: { drama: Drama; first: boolean }
+    mode: ScreenMode
+  }>({ mode: 'inline' })
+  const display = props.display || {
+    mode,
+    setMode: (value: ScreenMode) => update(state => ({ ...state, mode: value }))
+  }
   const drama = replacement?.drama || props.initial
   return (
     <DramaPage
       key={drama.id}
       {...props}
+      display={display}
       initial={drama}
       startEpisodeId={replacement ? undefined : props.startEpisodeId}
       autoPlay={replacement ? replacement.first : props.autoPlay}
       first={replacement?.first}
-      switchTo={(next, first) => replace({ drama: next, first })}
+      switchTo={(next, first) => update(state => ({ ...state, replacement: { drama: next, first } }))}
     />
   )
 }
 
 function DramaPage({
   initial,
+  display,
   autoPlay,
   compact,
   startEpisodeId,
@@ -76,6 +88,7 @@ function DramaPage({
   first,
   switchTo
 }: DetailProps & {
+  display: DisplayMode
   first?: boolean
   switchTo: (drama: Drama, first: boolean) => void
 }) {
@@ -97,6 +110,8 @@ function DramaPage({
   const history = state.history.find(item => item.drama.id === drama.id)
   const resume = detail ? startingEpisode(detail.episodes, history) : undefined
   const next = nextSeason(seasons, drama.sourceId)
+  const manualNext = cycleSeason(seasons, drama.sourceId)
+  const full = !!selected && display.mode !== 'inline'
   const show = !!state.preferences.danmaku
   const timeline = useTimeline(
     drama.sourceId,
@@ -118,12 +133,19 @@ function DramaPage({
         if (autoPlay || startEpisodeId) {
           const episode = first ? value.episodes[0] : startingEpisode(value.episodes, history, startEpisodeId)
           if (episode) setSelected(episode)
-          else setError('找不到链接中的分集，请手动选集')
+          else {
+            display.setMode('inline')
+            setError('找不到链接中的分集，请手动选集')
+          }
         }
         updateMetadata(value.drama)
+        markFollowSeen(value.drama)
       })
       .catch(e => {
-        if (!request.signal.aborted) setError(errorMessage(e))
+        if (!request.signal.aborted) {
+          display.setMode('inline')
+          setError(errorMessage(e))
+        }
       })
       .finally(() => {
         if (!request.signal.aborted) setLoading(false)
@@ -159,6 +181,7 @@ function DramaPage({
   }, [detail, selected?.id, bindControls])
 
   function closePlayer() {
+    display.setMode('inline')
     setCursor(null)
     preloader.clear()
     setTab('episodes')
@@ -222,7 +245,10 @@ function DramaPage({
       navigationTitle={compact ? '' : drama.title}
       navigationBarTitleDisplayMode="inline"
       spacing={0}
-      background={theme.background}
+      background={full ? 'black' : theme.background}
+      toolbarVisibility={full ? { visibility: 'hidden', bars: ['navigationBar', 'tabBar', 'bottomBar'] } : undefined}
+      persistentSystemOverlays={full ? 'hidden' : 'automatic'}
+      statusBarHidden={full}
       frame={{ maxWidth: 'infinity', maxHeight: 'infinity' }}
     >
       {selected && detail ? (
@@ -241,6 +267,7 @@ function DramaPage({
             key={selected.id}
             detail={detail}
             episode={selected}
+            display={display}
             onNext={setSelected}
             onSeason={next ? () => switchTo(next, true) : undefined}
             onPlayer={setPlayer}
@@ -259,6 +286,7 @@ function DramaPage({
             keyboardShortcut={shortcut('episodes')}
             action={() => {
               if (cursor) return choose()
+              display.setMode('inline')
               setCursor({
                 index: Math.max(
                   0,
@@ -269,6 +297,35 @@ function DramaPage({
               setTab('episodes')
             }}
           />
+          {manualNext ? (
+            <Button
+              title="下一季"
+              keyboardShortcut={shortcut('season')}
+              action={() => switchTo(manualNext, !!selected)}
+            />
+          ) : null}
+          {full
+            ? [
+                <Button
+                  title="退出全屏"
+                  keyboardShortcut={{ key: 'escape', modifiers: [] }}
+                  action={() => display.setMode('inline')}
+                />,
+                <Button
+                  title="评论"
+                  keyboardShortcut={shortcut('comments')}
+                  action={() => {
+                    display.setMode('inline')
+                    setTab('comments')
+                  }}
+                />,
+                <Button
+                  title="追剧"
+                  keyboardShortcut={shortcut('follow')}
+                  action={() => perform(() => setFollow(drama, follow ? null : history ? 'watching' : 'want'))}
+                />
+              ]
+            : null}
           {!cursor
             ? [
                 <Button title="上一个" keyboardShortcut={shortcut('previous')} action={() => step(-1)} />,
@@ -306,146 +363,147 @@ function DramaPage({
           <Button title="取消" keyboardShortcut={{ key: 'escape', modifiers: [] }} action={() => choose()} />
         </HStack>
       ) : null}
-      <ScrollView key={selected ? 'playing' : 'details'}>
-        <VStack alignment="leading" spacing={16} padding={16}>
-          {selected ? (
-            <VStack spacing={8} alignment="leading">
-              {compact ? (
-                <Text font="headline" lineLimit={1}>
-                  {drama.title}
-                </Text>
-              ) : null}
-              {controls}
-            </VStack>
-          ) : (
-            <HStack alignment="top" spacing={16}>
-              <Poster drama={drama} width={92} />
-              <VStack alignment="leading" spacing={10}>
-                <Text font="headline" lineLimit={2}>
-                  {drama.title}
-                </Text>
-                <Text font="subheadline" foregroundStyle={theme.secondary} lineLimit={1}>
-                  {[drama.category, drama.remark].filter(Boolean).join(' · ')}
-                </Text>
-                {detail?.extras ? <Stats detail={detail} /> : null}
+      {!full ? (
+        <ScrollView key={selected ? 'playing' : 'details'}>
+          <VStack alignment="leading" spacing={16} padding={16}>
+            {selected ? (
+              <VStack spacing={8} alignment="leading">
+                {compact ? (
+                  <Text font="headline" lineLimit={1}>
+                    {drama.title}
+                  </Text>
+                ) : null}
                 {controls}
               </VStack>
-            </HStack>
-          )}
-          {!selected && resume ? (
-            <HStack>
+            ) : (
+              <HStack alignment="top" spacing={16}>
+                <Poster drama={drama} width={92} />
+                <VStack alignment="leading" spacing={10}>
+                  <Text font="headline" lineLimit={2}>
+                    {drama.title}
+                  </Text>
+                  <Text font="subheadline" foregroundStyle={theme.secondary} lineLimit={1}>
+                    {[drama.category, drama.remark].filter(Boolean).join(' · ')}
+                  </Text>
+                  {detail?.extras ? <Stats detail={detail} /> : null}
+                  {controls}
+                </VStack>
+              </HStack>
+            )}
+            {!selected && resume ? (
+              <HStack>
+                <Button
+                  title={history ? '继续第 ' + resume.number + ' 集' : '立即播放'}
+                  systemImage="play.fill"
+                  buttonStyle="borderedProminent"
+                  action={() => setSelected(resume)}
+                />
+                {history && matchesHistory(resume, history) ? (
+                  <Text font="caption" foregroundStyle={theme.secondary}>
+                    {timeLabel(history.position)}
+                  </Text>
+                ) : null}
+              </HStack>
+            ) : null}
+            {!loading && (reserved || (!detail && !drama.episodeCount)) ? (
               <Button
-                title={history ? '继续第 ' + resume.number + ' 集' : '立即播放'}
-                systemImage="play.fill"
-                buttonStyle="borderedProminent"
-                action={() => setSelected(resume)}
+                title={reserved ? '取消预约' : '预约上线'}
+                systemImage={reserved ? 'bell.fill' : 'bell'}
+                action={() => perform(() => reserve(drama, !reserved))}
               />
-              {history && matchesHistory(resume, history) ? (
-                <Text font="caption" foregroundStyle={theme.secondary}>
-                  {timeLabel(history.position)}
-                </Text>
-              ) : null}
-            </HStack>
-          ) : null}
-          {!loading && (reserved || (!detail && !drama.episodeCount)) ? (
-            <Button
-              title={reserved ? '取消预约' : '预约上线'}
-              systemImage={reserved ? 'bell.fill' : 'bell'}
-              action={() => perform(() => reserve(drama, !reserved))}
-            />
-          ) : null}
-          {loading ? <Loading title="正在加载分集…" /> : null}
-          {error ? <Notice message={error} retry={() => setRevision(value => value + 1)} /> : null}
-          {seasonError ? (
-            <Notice message={'季列表加载失败 · ' + seasonError} retry={() => setRevision(value => value + 1)} />
-          ) : null}
-          {seasons.length > 1 ? (
-            <ScrollView axes="horizontal">
-              <HStack spacing={8}>
-                {seasons.map(season => (
+            ) : null}
+            {loading ? <Loading title="正在加载分集…" /> : null}
+            {error ? <Notice message={error} retry={() => setRevision(value => value + 1)} /> : null}
+            {seasonError ? (
+              <Notice message={'季列表加载失败 · ' + seasonError} retry={() => setRevision(value => value + 1)} />
+            ) : null}
+            {seasons.length > 1 ? (
+              <ScrollView axes="horizontal">
+                <HStack spacing={8}>
+                  {seasons.map(season => (
+                    <Button
+                      key={season.drama.id}
+                      buttonStyle="plain"
+                      disabled={season.drama.id === drama.id}
+                      action={() => switchTo(season.drama, !!selected && season.drama.episodeCount > 0)}
+                    >
+                      <Text
+                        foregroundStyle={season.drama.id === drama.id ? theme.accent : theme.text}
+                        font="subheadline"
+                        padding={10}
+                        background={theme.card}
+                        clipShape={{ type: 'rect', cornerRadius: 12 }}
+                      >
+                        {'第 ' + season.index + ' 季' + (!season.drama.episodeCount ? ' · 待上线' : '')}
+                      </Text>
+                    </Button>
+                  ))}
+                </HStack>
+              </ScrollView>
+            ) : null}
+            {detail ? (
+              <HStack spacing={4} background={theme.card} clipShape={{ type: 'rect', cornerRadius: 12 }}>
+                {[
+                  ['episodes', '选集'],
+                  ['info', '简介'],
+                  ['comments', '评论'],
+                  ...(selected ? [['danmaku', '弹幕']] : [])
+                ].map(([id, label]) => (
                   <Button
-                    key={season.drama.id}
+                    key={id}
+                    tag={id}
                     buttonStyle="plain"
-                    disabled={season.drama.id === drama.id}
-                    keyboardShortcut={season.drama.id === next?.id ? shortcut('season') : undefined}
-                    action={() => switchTo(season.drama, !!selected && season.drama.episodeCount > 0)}
+                    keyboardShortcut={id === 'comments' ? shortcut('comments') : undefined}
+                    action={() => {
+                      setCursor(null)
+                      setTab(id === 'comments' && tab === id ? 'episodes' : id)
+                    }}
                   >
                     <Text
-                      foregroundStyle={season.drama.id === drama.id ? theme.accent : theme.text}
                       font="subheadline"
-                      padding={10}
-                      background={theme.card}
+                      fontWeight={id === tab ? 'bold' : 'regular'}
+                      foregroundStyle={id === tab ? theme.accent : theme.text}
+                      frame={{ maxWidth: 'infinity', height: 38 }}
+                      background={id === tab ? theme.soft : theme.card}
                       clipShape={{ type: 'rect', cornerRadius: 12 }}
                     >
-                      {'第 ' + season.index + ' 季' + (!season.drama.episodeCount ? ' · 待上线' : '')}
+                      {label}
                     </Text>
                   </Button>
                 ))}
               </HStack>
-            </ScrollView>
-          ) : null}
-          {detail ? (
-            <HStack spacing={4} background={theme.card} clipShape={{ type: 'rect', cornerRadius: 12 }}>
-              {[
-                ['episodes', '选集'],
-                ['info', '简介'],
-                ['comments', '评论'],
-                ...(selected ? [['danmaku', '弹幕']] : [])
-              ].map(([id, label]) => (
-                <Button
-                  key={id}
-                  tag={id}
-                  buttonStyle="plain"
-                  keyboardShortcut={id === 'comments' ? shortcut('comments') : undefined}
-                  action={() => {
-                    setCursor(null)
-                    setTab(id === 'comments' && tab === id ? 'episodes' : id)
-                  }}
-                >
-                  <Text
-                    font="subheadline"
-                    fontWeight={id === tab ? 'bold' : 'regular'}
-                    foregroundStyle={id === tab ? theme.accent : theme.text}
-                    frame={{ maxWidth: 'infinity', height: 38 }}
-                    background={id === tab ? theme.soft : theme.card}
-                    clipShape={{ type: 'rect', cornerRadius: 12 }}
-                  >
-                    {label}
-                  </Text>
-                </Button>
-              ))}
-            </HStack>
-          ) : null}
-          {detail && tab === 'episodes' ? (
-            <Episodes
-              detail={detail}
-              selected={selected || resume}
-              cursor={cursor?.index}
-              seasons={seasons}
-              playing={!!selected}
-              play={item => {
-                setCursor(null)
-                setSelected(item)
-              }}
-            />
-          ) : null}
-          {detail && tab === 'info' ? (
-            <Overview detail={detail} seasons={seasons} switchTo={other => switchTo(other, !!selected)} />
-          ) : null}
-          {tab === 'comments' ? (
-            <Discussion key={selected?.id || drama.id} series={drama.sourceId} episode={selected?.id} />
-          ) : null}
-          {selected && tab === 'danmaku' ? (
-            <DanmakuPanel
-              key={selected.id}
-              series={drama.sourceId}
-              episode={selected.id}
-              player={player}
-              timeline={timeline}
-            />
-          ) : null}
-        </VStack>
-      </ScrollView>
+            ) : null}
+            {detail && tab === 'episodes' ? (
+              <Episodes
+                detail={detail}
+                selected={selected || resume}
+                cursor={cursor?.index}
+                seasons={seasons}
+                playing={!!selected}
+                play={item => {
+                  setCursor(null)
+                  setSelected(item)
+                }}
+              />
+            ) : null}
+            {detail && tab === 'info' ? (
+              <Overview detail={detail} seasons={seasons} switchTo={other => switchTo(other, !!selected)} />
+            ) : null}
+            {tab === 'comments' ? (
+              <Discussion key={selected?.id || drama.id} series={drama.sourceId} episode={selected?.id} />
+            ) : null}
+            {selected && tab === 'danmaku' ? (
+              <DanmakuPanel
+                key={selected.id}
+                series={drama.sourceId}
+                episode={selected.id}
+                player={player}
+                timeline={timeline}
+              />
+            ) : null}
+          </VStack>
+        </ScrollView>
+      ) : null}
     </VStack>
   )
 }
@@ -565,7 +623,24 @@ function Episodes({
         spacing={8}
       >
         {detail.episodes.slice(range * 50, (range + 1) * 50).map(episode => (
-          <Button key={episode.id} action={() => play(episode)} buttonStyle="plain">
+          <Button
+            key={episode.id}
+            action={() => play(episode)}
+            buttonStyle="plain"
+            contextMenu={
+              detail.extras?.canDownload
+                ? {
+                    menuItems: (
+                      <Button
+                        title={'下载第 ' + episode.number + ' 集'}
+                        systemImage="arrow.down.circle"
+                        action={() => perform(() => enqueue(detail, 'episode', episode))}
+                      />
+                    )
+                  }
+                : undefined
+            }
+          >
             <Text
               font="subheadline"
               fontWeight={selected?.id === episode.id ? 'bold' : 'regular'}
@@ -650,7 +725,7 @@ function Overview({
       ) : null}
       {novel ? (
         <Button
-          title={'番茄原著 · ' + (novel.title || '阅读原著')}
+          title={(related?.inferredNovel ? '关联原著 · ' : '番茄原著 · ') + (novel.title || '阅读原著')}
           systemImage="book"
           action={() => perform(() => Safari.present('https://fanqienovel.com/page/' + novel.id))}
         />
@@ -659,7 +734,7 @@ function Overview({
       {!related && !error ? <Loading title="正在找相关作品…" /> : null}
       {related?.adaptations.length ? (
         <VStack spacing={8} alignment="leading">
-          <Text font="headline">{novel ? '同原著改编' : '同系列作品'}</Text>
+          <Text font="headline">{related.inferredNovel || !novel ? '同名版本' : '同原著改编'}</Text>
           <DramaRow drama={drama} subtitle={[extras?.format || '', '当前作品'].filter(Boolean).join(' · ')} />
           {related.adaptations.map(row => (
             <Button key={row.drama.id} buttonStyle="plain" action={() => switchTo(row.drama)}>

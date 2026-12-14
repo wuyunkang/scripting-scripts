@@ -2,7 +2,7 @@ import type { AbortSignal } from 'scripting'
 import { appGet, appRequest, hongguo } from './hongguo'
 import { find } from './catalog'
 import { mergeDramas, numericID, object, parseDrama } from './parse'
-import { parseComments, parseExtras, parseRelated, parseSeasons } from './extras'
+import { coreTitle, parseComments, parseExtras, parseRelated, parseSeasons, titleKey } from './extras'
 import type { Comment, CommentTarget, Season } from './extras'
 import type { Drama, DramaDetail, DramaExtras, HistoryEntry } from './types'
 
@@ -93,7 +93,7 @@ export async function seasonsFor(detail: DramaDetail, signal?: AbortSignal): Pro
 export async function relatedFor(detail: DramaDetail, seasons: Season[], signal?: AbortSignal) {
   const { drama, extras } = detail
   const exclude = [drama, ...seasons.map(row => row.drama)]
-  const query = extras?.novel?.title || drama.title
+  const query = coreTitle(extras?.novel?.title || drama.title) || drama.title
   const comic = (row: Drama) => /漫剧|动漫|动画|漫画/.test([row.title, row.category, ...row.tags].join(' '))
   const preferComics = extras?.format === '漫剧' || comic(drama)
   const keep = (item: Drama) => !exclude.some(row => row.id === item.id)
@@ -108,19 +108,33 @@ export async function relatedFor(detail: DramaDetail, seasons: Season[], signal?
   const [recommended, search, comics] = result
   const more = comics.status === 'fulfilled' ? comics.value : []
   const candidates = search.status === 'fulfilled' ? search.value : []
-  // 不同季可能更名，先用系列 ID 确认关系，跨系列只保留相同原著 ID 的改编。
+  // 已知原著或其他季时保留改名作品；否则只对同名版本补查一次，避免逐条请求。
   const siblings = seasons.map(row => row.drama).filter(item => item.id !== drama.id && item.episodeCount > 0)
-  const ids = mergeDramas(siblings, extras?.novel || siblings.length ? candidates : []).map(item => item.sourceId)
+  const key = titleKey(drama.title)
+  const sameTitle = (row: Drama) => key.length >= 2 && titleKey(row.title) === key
+  const versions = extras?.novel || siblings.length ? candidates : candidates.filter(sameTitle).slice(0, 8)
+  const ids = mergeDramas(siblings, versions).map(item => item.sourceId)
   const hydrated: Summary[] = []
   for (let i = 0; i < ids.length; i += 10) {
     if (signal?.aborted) throw new Error('请求已取消')
     const batch = await seriesBatch(ids.slice(i, i + 10), signal).catch(() => [])
     hydrated.push(...batch)
   }
+  if (signal?.aborted) throw new Error('请求已取消')
   const siblingIds = new Set(siblings.map(row => row.id))
-  const novel = extras?.novel || hydrated.find(item => siblingIds.has(item.drama.id) && item.extras.novel)?.extras.novel
+  const confirmed =
+    extras?.novel || hydrated.find(item => siblingIds.has(item.drama.id) && item.extras.novel)?.extras.novel
+  const matches = new Map<string, NonNullable<DramaExtras['novel']>>()
+  if (!confirmed) {
+    for (const item of hydrated) {
+      const book = item.extras.novel
+      if (book && sameTitle(item.drama) && (!matches.has(book.id) || book.title)) matches.set(book.id, book)
+    }
+  }
+  // 多本原著同名时仅列同名版本，不能任选一本作为当前作品的原著。
+  const novel = confirmed || (matches.size === 1 ? matches.values().next().value : undefined)
   const adaptations = hydrated.filter(
-    row => siblingIds.has(row.drama.id) || (novel && row.extras.novel?.id === novel.id)
+    row => siblingIds.has(row.drama.id) || (confirmed ? row.extras.novel?.id === confirmed.id : sameTitle(row.drama))
   )
   if (!adaptations.length && !more.length && recommended.status === 'rejected' && search.status === 'rejected')
     throw recommended.reason
@@ -128,7 +142,7 @@ export async function relatedFor(detail: DramaDetail, seasons: Season[], signal?
     row => !adaptations.some(item => item.drama.id === row.id)
   )
   if (preferComics) items.sort((a, b) => Number(comic(b)) - Number(comic(a)))
-  return { adaptations, items, novel }
+  return { adaptations, items, novel, inferredNovel: !!novel && !confirmed }
 }
 
 export async function comments(target: CommentTarget, cursor = '', startMs = 0, signal?: AbortSignal) {

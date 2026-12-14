@@ -59,6 +59,9 @@ function Overlay({ player, rows }: { player: AVPlayer; rows: Comment[] }) {
   )
 }
 
+export type ScreenMode = 'inline' | 'full' | 'clean'
+export type DisplayMode = { mode: ScreenMode; setMode: (mode: ScreenMode) => void }
+
 export function PlayerView({
   detail,
   episode,
@@ -69,6 +72,7 @@ export function PlayerView({
   onPlayer,
   messages,
   compact,
+  display,
   toggleDanmaku
 }: {
   detail: DramaDetail
@@ -80,6 +84,7 @@ export function PlayerView({
   onPlayer?: (player: AVPlayer | null) => void
   messages?: Comment[]
   compact?: boolean
+  display?: DisplayMode
   toggleDanmaku?: () => void
 }) {
   const [player, setPlayer] = useState<AVPlayer | null>(null)
@@ -90,10 +95,14 @@ export function PlayerView({
   const [attempt, setAttempt] = useState(0)
   const [qualities, setQualities] = useState<string[]>([])
   const [rate, setRate] = useState(() => library().preferences.rate)
-  const [clean, setClean] = useState(false)
+  const clean = display?.mode === 'clean'
+  const full = !!display && display.mode !== 'inline'
+  const fill = full && !!library().preferences.fillScreen
+  const showTools = () => display?.setMode('full')
   const [saving, setSaving] = useState(false)
   const pipStatus = useObservable<PIPStatus>(null)
   const [callbacks] = useState<{
+    visible?: boolean
     onSeason?: () => void
     switchTo?: (index: number) => void
     save?: () => Promise<void>
@@ -105,8 +114,12 @@ export function PlayerView({
     const request = new AbortController()
     const recovery = new PlaybackRecovery()
     const provider = providerFor(detail.drama)
-    const saved = library().history.find(item => item.drama.id === detail.drama.id && matchesHistory(episode, item))
-    let resume = saved && (!saved.duration || saved.position < saved.duration - 2) ? saved.position : 0
+    const saved = library().history.find(item => item.drama.id === detail.drama.id)
+    let resume =
+      saved?.positions?.[episode.id] ??
+      (saved && matchesHistory(episode, saved) && (!saved.duration || saved.position < saved.duration - 2)
+        ? saved.position
+        : 0)
     let active: AVPlayer | null = null
     let prepared: PreparedMedia | null = null
     let variants: MediaVariant[] = []
@@ -121,23 +134,38 @@ export function PlayerView({
     let saveErrorReported = false
     let warmed = false
     let triedLocal = false
-    let visible = true
+    let visible = callbacks.visible !== false
+    let reachedEnd = false
     let resumeOnAppear = false
     let owned: AVPlayer | null = null
     const claim = (native: AVPlayer) => {
       if (owner && owner !== native) owner.pause()
       owned = owner = native
     }
+    async function activate(native: AVPlayer) {
+      if (!visible || active !== native || stopped || request.signal.aborted) return
+      claim(native)
+      try {
+        await SharedAudioSession.setCategory('playback', [])
+        if (visible && active === native && owner === native && !stopped && !request.signal.aborted)
+          await SharedAudioSession.setActive(true)
+      } catch {
+        /* 保留系统当前音频路由，AVPlayer 仍可尝试播放。 */
+      }
+    }
     callbacks.visibility = show => {
-      visible = show || pipStatus.value === 'didStart' || pipStatus.value === 'willStart'
+      const wasVisible = visible
+      const nextVisible = show || pipStatus.value === 'didStart' || pipStatus.value === 'willStart'
+      if (wasVisible && !nextVisible) save()
+      visible = nextVisible
+      callbacks.visible = visible
       if (!active || !ready || stopped) return
       if (!visible) {
-        save()
-        resumeOnAppear = active.timeControlStatus === TimeControlStatus.playing
+        if (wasVisible) resumeOnAppear = active.timeControlStatus === TimeControlStatus.playing
         active.pause()
       } else if (resumeOnAppear) {
         resumeOnAppear = false
-        claim(active)
+        void activate(active)
         active.play(library().preferences.rate)
       }
     }
@@ -150,7 +178,7 @@ export function PlayerView({
     setRoute('')
 
     function save(ended = false) {
-      if (!ready || !active || request.signal.aborted) return
+      if (!visible || !ready || !active || owner !== active || request.signal.aborted || (reachedEnd && !ended)) return
       try {
         saveProgress(
           detail.drama,
@@ -252,7 +280,7 @@ export function PlayerView({
           lastPosition = native.currentTime
           lastProgress = Date.now()
           setLoading(false)
-          if (!visible) {
+          if (!visible || (owner && owner !== native)) {
             resumeOnAppear = true
             return
           }
@@ -261,22 +289,18 @@ export function PlayerView({
         }
         native.onError = value => scheduleRecovery(`播放失败：${value}`)
         native.onEnded = () => {
-          if (request.signal.aborted || ticket !== generation || stopped) return
+          if (request.signal.aborted || ticket !== generation || stopped || !visible || owner !== native || reachedEnd)
+            return
+          reachedEnd = true
           save(true)
           const next = detail.episodes.find(item => item.number === episode.number + 1)
-          if (library().preferences.autoNext) {
+          const prefs = library().preferences
+          if (prefs.autoNext) {
             if (next) onNext(next)
-            else callbacks.onSeason?.()
+            else if (!compact && prefs.autoNextSeason !== false) callbacks.onSeason?.()
           }
         }
-        try {
-          await SharedAudioSession.setCategory('playback', [])
-          if (request.signal.aborted || ticket !== generation) return
-          if (visible) claim(native)
-          await SharedAudioSession.setActive(true)
-        } catch {
-          /* 保留系统当前音频路由，AVPlayer 仍可尝试播放。 */
-        }
+        await activate(native)
         if (request.signal.aborted || ticket !== generation) return
         deadline = setTimeout(() => scheduleRecovery('视频加载超时'), 20000)
         if (!native.setSource(result.url, { headers: result.headers })) scheduleRecovery('播放器无法打开该线路')
@@ -382,6 +406,8 @@ export function PlayerView({
     const healthTimer = setInterval(() => {
       if (!ready || !active || stopped || opening) return
       const position = active.currentTime
+      if (reachedEnd && active.timeControlStatus === TimeControlStatus.playing && position < active.duration - 2)
+        reachedEnd = false
       const now = Date.now()
       if (
         preloader &&
@@ -436,26 +462,41 @@ export function PlayerView({
   const previous = detail.episodes.find(item => item.number === episode.number - 1)
   return (
     <VStack
-      spacing={10}
-      background={theme.card}
+      spacing={full ? 0 : 10}
+      frame={full ? { maxWidth: 'infinity', maxHeight: 'infinity' } : undefined}
+      background={full ? 'black' : theme.card}
+      foregroundStyle={full ? 'white' : theme.text}
+      tint={full ? 'white' : theme.accent}
       onAppear={() => callbacks.visibility?.(true)}
       onDisappear={() => callbacks.visibility?.(false)}
     >
       {player ? (
-        <ZStack frame={{ height: clean ? 415 : compact ? 330 : 280 }} background="black">
+        <ZStack
+          frame={full ? { maxWidth: 'infinity', maxHeight: 'infinity' } : { height: compact ? 330 : 280 }}
+          background="black"
+          onTapGesture={clean ? showTools : undefined}
+        >
           <AVPlayerView
             player={player}
             pipStatus={pipStatus}
+            allowsHitTesting={!clean}
             allowsPictureInPicturePlayback
             canStartPictureInPictureAutomaticallyFromInline
             showsPlaybackControls={!clean}
+            videoGravity={fill ? 'resizeAspectFill' : 'resizeAspect'}
           />
           {messages?.length ? <Overlay player={player} rows={messages} /> : null}
         </ZStack>
       ) : null}
       {loading ? <Loading title={message} /> : null}
       {error ? <Notice message={error} retry={() => setAttempt(value => value + 1)} /> : null}
-      <HStack spacing={14} padding={{ leading: 16, trailing: 16, bottom: 8 }}>
+      <HStack
+        spacing={12}
+        padding={clean ? 0 : { leading: 14, trailing: 14, bottom: 8 }}
+        frame={clean ? { height: 0 } : undefined}
+        opacity={clean ? 0 : 1}
+        allowsHitTesting={!clean}
+      >
         {!clean ? (
           <Button
             title="上一集"
@@ -495,7 +536,7 @@ export function PlayerView({
           />
         ) : null}
         {clean ? (
-          <Button title="退出清屏" keyboardShortcut={shortcut('clean')} action={() => setClean(false)} />
+          <Button title="退出清屏" keyboardShortcut={shortcut('clean')} action={showTools} />
         ) : (
           <Menu title={rate + '×'}>
             {[0.75, 1, 1.25, 1.5, 2].map(speed => (
@@ -518,9 +559,15 @@ export function PlayerView({
             <Button
               title="清屏"
               keyboardShortcut={shortcut('clean')}
-              action={() => setClean(true)}
+              action={() => display?.setMode('clean')}
               disabled={!player}
             />
+            {full ? (
+              <Button
+                title={fill ? '完整画面' : '填满屏幕'}
+                action={() => perform(() => setPreferences({ ...library().preferences, fillScreen: !fill }))}
+              />
+            ) : null}
             <Menu title={route || '清晰度'} disabled={loading || !player || saving}>
               {qualities.map((quality, index) => (
                 <Button key={quality} title={quality} action={() => callbacks.switchTo?.(index)} />
@@ -536,8 +583,17 @@ export function PlayerView({
             <Button title="重新取流" action={() => setAttempt(value => value + 1)} disabled={loading || saving} />
           </Menu>
         ) : null}
-        <Button title="关闭播放器" systemImage="xmark.circle" labelStyle="iconOnly" action={onClose} />
+        {display && !clean ? (
+          <Button
+            title={full ? '退出全屏' : '全屏'}
+            systemImage={full ? 'arrow.down.right.and.arrow.up.left' : 'arrow.up.left.and.arrow.down.right'}
+            labelStyle="iconOnly"
+            action={() => display.setMode(full ? 'inline' : 'full')}
+          />
+        ) : null}
+        {!full ? <Button title="关闭播放器" systemImage="xmark.circle" labelStyle="iconOnly" action={onClose} /> : null}
       </HStack>
+      {clean && (error || loading) ? <Button title="退出清屏" action={showTools} /> : null}
     </VStack>
   )
 }

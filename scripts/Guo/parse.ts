@@ -114,8 +114,14 @@ export function parseDrama(value: unknown, category = '短剧'): Drama | null {
     }
   } catch {}
   const episodeCount = Math.max(0, Number(string(data, 'episode_cnt')) || 0)
+  const albumID = string(data,'related_album_id','album_id') || string(row,'related_album_id','album_id')
+  const season = Number(string(data,'season_index') || string(row,'season_index'))
+  const seasonLabel = string(data,'season_label') || string(row,'season_label')
   return {
     id: `hongguo:${sourceId}`,
+    ...(numericID(albumID) && albumID !== '0' ? { albumID } : {}),
+    ...(Number.isSafeInteger(season) && season > 0 ? { season } : {}),
+    ...(seasonLabel ? { seasonLabel } : {}),
     source: 'hongguo',
     sourceId,
     title: string(data, 'series_title', 'series_name', 'title') || string(row, 'series_name', 'name') || sourceId,

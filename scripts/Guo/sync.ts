@@ -1,7 +1,7 @@
 import { authenticated, cooldown, currentAccount } from './account'
 import { favorites, reservations, upload, type Call } from './cloud'
 import { numericID } from './parse'
-import { observeChanges, type ShelfChange } from './store'
+import { library, observeChanges, type ShelfChange } from './store'
 import type { HistoryEntry } from './types'
 
 async function change(call: Call, event: Exclude<ShelfChange, { type: 'history' }>) {
@@ -117,6 +117,15 @@ export async function flush() {
       }
       if (pending.get(id) !== entry) continue
       pending.delete(id)
+      // 合并队列期间，用户可能清除了记录，或手动同步拿到了更靠后的云端断点。
+      const latest = library().history.find(row => row.drama.id === id)
+      if (
+        !latest ||
+        latest.updatedAt !== entry.updatedAt ||
+        latest.episodeId !== entry.episodeId ||
+        latest.position !== entry.position
+      )
+        continue
       try {
         await upload(call, entry)
       } catch (e) {

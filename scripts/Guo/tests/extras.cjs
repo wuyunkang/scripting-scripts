@@ -511,9 +511,14 @@ test('刷剧从指定集自动播放，实际四个标签可达，换集到边�
   )
   assert.equal(queued[0][2].id, '2')
   assert.equal(queued[2][3].length, 2)
+  const firstCell = roots(menu, n => n.props?.key === '1' && n.props?.contextMenu)[0]
+  await firstCell.props.contextMenu.menuItems.props.action()
+  assert.equal(queued[3][1], 'episode')
+  assert.equal(queued[3][2].id, '1')
   assert.equal(key(menu, 'v'), undefined)
   const denied = list.type({ ...list.props, detail: { ...list.props.detail, extras: { canDownload: false } } })
   assert.equal(roots(denied, n => n.props?.title === '暂不支持下载')[0].props.disabled, true)
+  assert.equal(roots(denied, n => n.props?.contextMenu).length, 0)
   assert.equal(roots(playing, n => n.props?.preloader)[0].props.episode.id, '2')
   const gesture = roots(playing, n => n.props?.simultaneousGesture)[0].props.simultaneousGesture
   gesture({ translation: { height: -100, width: 8 } })

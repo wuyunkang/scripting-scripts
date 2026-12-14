@@ -11,6 +11,9 @@ export interface Drama {
   description: string
   category: string
   episodeCount: number
+  albumID?: string
+  season?: number
+  seasonLabel?: string
   remark: string
   tags: string[]
 }
@@ -38,6 +41,7 @@ export interface DramaExtras {
   album: string
   season: number
   multiSeason: boolean
+  finished?: boolean
   canDownload: boolean
 }
 
@@ -99,6 +103,9 @@ export interface FollowEntry {
 
 export interface HistoryEntry {
   drama: Drama
+  /** 分集断点，0 表示已看至片尾，重播从头开始。 */
+  positions?: Record<string, number>
+  bookType?: number
   episodeId: string
   episodeNumber: number
   position: number
@@ -109,5 +116,7 @@ export interface HistoryEntry {
 export interface Preferences {
   rate: number
   autoNext: boolean
+  autoNextSeason?: boolean
+  fillScreen?: boolean
   danmaku?: boolean
 }

@@ -19,6 +19,16 @@ import { errorMessage } from '../parse'
 import { timeLabel } from '../store'
 import { theme } from '../theme'
 
+function commentAge(timestamp: number) {
+  const elapsed = Math.max(0, Date.now() - timestamp)
+  if (elapsed < 60000) return '刚刚'
+  if (elapsed < 3600000) return Math.floor(elapsed / 60000) + '分钟前'
+  if (elapsed < 86400000) return Math.floor(elapsed / 3600000) + '小时前'
+  const date = new Date(timestamp)
+  const year = date.getFullYear()
+  return (year === new Date().getFullYear() ? '' : year + '年') + (date.getMonth() + 1) + '月' + date.getDate() + '日'
+}
+
 function Thread({ target }: { target: CommentTarget }) {
   const [rows, setRows] = useState<Comment[]>([])
   const [expanded, setExpanded] = useState('')
@@ -62,9 +72,10 @@ function Thread({ target }: { target: CommentTarget }) {
           clipShape={{ type: 'rect', cornerRadius: 12 }}
         >
           <HStack foregroundStyle={theme.secondary} font="caption">
-            <Text lineLimit={1}>{row.author}</Text>
+            <Text lineLimit={1}>{row.replyTo ? row.author + ' 回复 ' + row.replyTo : row.author}</Text>
             {row.score && !target.episode ? <Text foregroundStyle={theme.accent}>{row.score} 分</Text> : null}
             <Spacer />
+            {row.createdAt ? <Text lineLimit={1}>{commentAge(row.createdAt)}</Text> : null}
             {row.likes > 0 ? <Text>{row.likes} 赞</Text> : null}
           </HStack>
           <Text font="subheadline">{row.text}</Text>

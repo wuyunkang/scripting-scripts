@@ -5,6 +5,7 @@ export interface LibraryState {
   version: 1
   follows: FollowEntry[]
   history: HistoryEntry[]
+  hiddenHistory?: Record<string, number>
   reservations: { drama: Drama; online: boolean; updatedAt: number; itemId?: string }[]
   recentSearches: string[]
   preferences: Preferences
@@ -65,8 +66,20 @@ export function useLibrary(): LibraryState {
   return value
 }
 
+// 云端收藏、历史和推荐摘要常省略专辑号，已核对的季信息要保留。
+function keepSeason(drama: Drama, previous?: Drama) {
+  if (!previous || previous.id !== drama.id || (drama.albumID && drama.albumID !== previous.albumID)) return drama
+  return {
+    ...drama,
+    ...(!drama.albumID && previous.albumID ? { albumID: previous.albumID } : {}),
+    ...(!drama.season && previous.season ? { season: previous.season } : {}),
+    ...(!drama.seasonLabel && previous.seasonLabel ? { seasonLabel: previous.seasonLabel } : {})
+  }
+}
+
 export function setFollow(drama: Drama, status: WatchStatus | null) {
   const state = library()
+  drama = keepSeason(drama, state.follows.find(item => item.drama.id === drama.id)?.drama)
   const follows = state.follows.filter(item => item.drama.id !== drama.id)
   if (status) follows.unshift({ drama, status, updatedAt: Date.now() })
   write({ ...state, follows })
@@ -76,6 +89,9 @@ export function setFollow(drama: Drama, status: WatchStatus | null) {
 
 export function updateMetadata(drama: Drama) {
   const state = library()
+  for (const items of [state.follows, state.history, state.reservations]) {
+    drama = keepSeason(drama, items.find(entry => entry.drama.id === drama.id)?.drama)
+  }
   const changed = (item: { drama: Drama }) =>
     item.drama.id === drama.id && JSON.stringify(item.drama) !== JSON.stringify(drama)
   if (state.follows.some(changed) || state.history.some(changed) || state.reservations.some(changed)) {
@@ -128,9 +144,21 @@ export function clearFinishedReservations() {
   if (done.size) write({ ...state, reservations: state.reservations.filter(item => !done.has(item)) })
 }
 
+function positionsFor(previous: HistoryEntry | undefined, entry: HistoryEntry) {
+  const positions = { ...previous?.positions }
+  for (const row of [previous, entry]) {
+    if (!row?.episodeId || !Number.isFinite(row.position)) continue
+    const ended = row.duration > 0 && row.position >= Math.max(row.duration * 0.95, row.duration - 2)
+    positions[row.episodeId] = ended ? 0 : row.position
+  }
+  return positions
+}
+
 export function saveProgress(drama: Drama, episode: Episode, position: number, duration: number) {
   if (!Number.isFinite(position) || position <= 0) return
   const state = library()
+  const previous = state.history.find(item => item.drama.id === drama.id)
+  drama = keepSeason(drama, previous?.drama || state.follows.find(item => item.drama.id === drama.id)?.drama)
   const updatedAt = Date.now()
   const entry: HistoryEntry = {
     drama,
@@ -140,6 +168,10 @@ export function saveProgress(drama: Drama, episode: Episode, position: number, d
     duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
     updatedAt
   }
+  if (previous?.bookType) entry.bookType = previous.bookType
+  entry.positions = positionsFor(previous, entry)
+  const hiddenHistory = { ...state.hiddenHistory }
+  delete hiddenHistory[drama.id]
   const follows = state.follows.map(item =>
     item.drama.id === drama.id
       ? {
@@ -157,6 +189,7 @@ export function saveProgress(drama: Drama, episode: Episode, position: number, d
   write({
     ...state,
     follows,
+    hiddenHistory,
     history: [entry, ...state.history.filter(item => item.drama.id !== drama.id)].slice(0, 100)
   })
   onChange?.({ type: 'history', entry })
@@ -184,7 +217,7 @@ function mergeReservations(local: Reservation[], remote: Reservation[]) {
     }
     const preferNew = old.online === row.online ? row.updatedAt >= old.updatedAt : row.online
     rows.set(row.drama.id, {
-      drama: preferNew ? row.drama : old.drama,
+      drama: preferNew ? keepSeason(row.drama, old.drama) : keepSeason(old.drama, row.drama),
       online: old.online || row.online,
       itemId: old.online && !row.online ? old.itemId : row.itemId || old.itemId,
       updatedAt: Math.max(old.updatedAt, row.updatedAt)
@@ -216,23 +249,43 @@ export function mergeCloud(remote: Shelf) {
     const rows = new Map(local.map(r => [r.drama.id, r]))
     for (const row of cloud) {
       const old = rows.get(row.drama.id)
-      if (!old || old.updatedAt < row.updatedAt) rows.set(row.drama.id, row)
+      if (!old || old.updatedAt < row.updatedAt)
+        rows.set(row.drama.id, { ...row, drama: keepSeason(row.drama, old?.drama) })
     }
     return [...rows.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   }
-  const history = merge(state.history, remote.history).slice(0, 100)
+  const hiddenHistory = { ...state.hiddenHistory }
+  const previous = new Map(state.history.map(entry => [entry.drama.id, entry]))
+  const visible = remote.history.filter(row => {
+    const cutoff = hiddenHistory[row.drama.id]
+    return cutoff === undefined || row.updatedAt > cutoff
+  })
+  const history = merge(state.history, visible)
+    .slice(0, 100)
+    .map(row => {
+      const id = row.drama.id
+      delete hiddenHistory[id]
+      return { ...row, positions: positionsFor(previous.get(id), row) }
+    })
   const follows = merge(state.follows, remote.follows).map(f => {
     const h = history.find(entry => entry.drama.id === f.drama.id)
     if (f.status !== 'want' || !h) return f
     return { ...f, status: isFinished(h) ? ('finished' as const) : ('watching' as const) }
   })
   const reservations = mergeReservations(state.reservations, remote.reservations)
-  write({ ...state, follows, history, reservations })
+  write({ ...state, follows, history, reservations, hiddenHistory })
 }
 
 export function removeHistory(id?: string) {
   const state = library()
-  write({ ...state, history: id ? state.history.filter(item => item.drama.id !== id) : [] })
+  const hiddenHistory = { ...state.hiddenHistory }
+  const now = Date.now()
+  const history = state.history.filter(row => {
+    if (id && id !== row.drama.id) return true
+    hiddenHistory[row.drama.id] = Math.max(now, row.updatedAt)
+    return false
+  })
+  write({ ...state, history, hiddenHistory })
 }
 
 export function rememberSearch(query: string) {

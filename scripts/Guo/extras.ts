@@ -74,6 +74,7 @@ export function parseExtras(raw: Row, expected: string): DramaExtras | undefined
     album: validId(string(row, 'related_album_id')),
     season: count(string(row, 'season_index')),
     multiSeason: row.is_multi_season === true,
+    finished: Number(row.series_status) === 1,
     canDownload: object(row.download_config).can_download === true
   }
 }
@@ -96,9 +97,22 @@ export function parseSeasons(raw: Row, series: string): Season[] {
   return seasons.has(series) ? Array.from(seasons.values()).sort((a, b) => a.index - b.index) : []
 }
 
-export function nextSeason(seasons: Season[], series: string): Drama | undefined {
-  const current = seasons.find(item => item.drama.sourceId === series)
-  if (current) return seasons.find(item => item.index === current.index + 1 && item.drama.episodeCount > 0)?.drama
+// 同系列列表已按季序排序，季编号可能不连续。自动连播遇到待上线季就停止。
+export function nextSeason(seasons: Season[], currentId: string): Drama | undefined {
+  const current = seasons.findIndex(item => item.drama.sourceId === currentId)
+  if (current < 0) return
+  const next = seasons[current + 1]?.drama
+  if (next && next.episodeCount > 0) return next
+}
+
+// 手动选季允许跳过预告，并从末季回到首个已上线季。
+export function cycleSeason(seasons: Season[], currentId: string): Drama | undefined {
+  const current = seasons.findIndex(item => item.drama.sourceId === currentId)
+  if (current < 0) return
+  for (let offset = 1; offset < seasons.length; offset++) {
+    const { drama } = seasons[(current + offset) % seasons.length]
+    if (drama.sourceId !== currentId && drama.episodeCount > 0) return drama
+  }
 }
 
 export function parseRelated(raw: Row, exclude: Drama[]): Drama[] {
@@ -113,6 +127,28 @@ export function parseRelated(raw: Row, exclude: Drama[]): Drama[] {
   return []
 }
 
+// 去掉书名号、季序和版本标记，保留作品本身的题名和有意义的数字。
+export function coreTitle(title: string): string {
+  let text = title.normalize('NFKC').trim()
+  const version =
+    /(?:短剧版|漫剧版|动态漫版|动漫版|真人版|新版|旧版|完整版|精编版|特别篇|番外篇?|第\s*[0-9一二三四五六七八九十百]+\s*[季部期])$/u
+  for (;;) {
+    const stripped = text
+      .replace(/^[《"'“‘\s]+|[》"'”’\s:·—-]+$/gu, '')
+      .replace(/[([【]([^)\]】]{1,20})[)\]】]$/u, (full, tag: string) => (version.test(tag.trim()) ? '' : full))
+      .replace(version, '')
+      .trim()
+    if (!stripped || stripped === text) return text
+    text = stripped
+  }
+}
+
+export function titleKey(title: string) {
+  return coreTitle(title)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+}
+
 export interface CommentTarget {
   series: string
   episode?: string
@@ -124,6 +160,8 @@ export interface CommentTarget {
 export interface Comment {
   id: string
   author: string
+  replyTo?: string
+  createdAt?: number
   text: string
   at?: number
   likes: number
@@ -171,7 +209,7 @@ export function parseComments(raw: Row, target: CommentTarget, cursor = '', star
     const expand = object(item.expand)
     const stat = object(item.stat ?? row.stat)
     const id = string(item, 'reply_id', 'comment_id')
-    const author = string(object(object(common.user_info).base_info), 'user_name') || '红果用户'
+    const author = string(object(object(common.user_info).base_info), 'user_name').slice(0, 200) || '红果用户'
     const text = string(object(common.content), 'text')
     const status = string(common, 'status')
     if (!id || id.length > 120 || !text || seen.has(id) || (status && status !== '1')) continue
@@ -181,10 +219,16 @@ export function parseComments(raw: Row, target: CommentTarget, cursor = '', star
     }
     const at = target.danmaku && expand.offset_time != null ? Number(expand.offset_time) : undefined
     if (target.danmaku && (at == null || !Number.isSafeInteger(at) || at < 0)) continue
+    const to = target.parent && validId(string(item, 'reply_to_reply_id'))
+    const replyTo = to ? string(object(object(item.reply_to_user_info).base_info), 'user_name').slice(0, 200) : ''
+    const created = count(string(common, 'create_timestamp'))
+    const createdAt = created < 1e11 ? created * 1000 : created
     seen.add(id)
     items.push({
       id,
       author,
+      replyTo: replyTo || undefined,
+      createdAt: createdAt > 0 && createdAt <= Date.now() + 60000 ? createdAt : undefined,
       text: text.slice(0, 20000),
       at,
       likes: count(string(stat, 'digg_count') || string(common, 'digg_count')),

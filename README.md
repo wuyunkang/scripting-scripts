@@ -8,7 +8,7 @@ Scripting Website and Documentation: https://scripting.fun/
 
 Local Documentation: ./documentation/
 
-## 红果鉴 2.0
+## 红果鉴 2.1
 
 [在 Scripting 中安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fraw.githubusercontent.com%2Fwuyunkang%2Fscripting-scripts%2Fmain%2FGuo.zip%22%5D) · [直接下载 Guo.scripting](https://raw.githubusercontent.com/wuyunkang/scripting-scripts/main/Guo.scripting) · [使用与验证](scripts/Guo/README.md)
 

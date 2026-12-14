@@ -23,6 +23,9 @@ test('安装包可复现，脚本直接位于根目录，依赖完整，不含�
     'tests/device_verify.ts',
     'views/Player.tsx',
     'media_stream.ts',
+    'follow_updates.ts',
+    'season_groups.ts',
+    'diagnostics.ts',
     'views/CatalogBrowse.tsx'
   ])
     assert.ok(files[file], file)
@@ -32,7 +35,13 @@ test('安装包可复现，脚本直接位于根目录，依赖完整，不含�
   )
   const manifest = JSON.parse(Buffer.from(files['script.json']).toString())
   assert.equal(manifest.name, 'Guo')
-  assert.equal(manifest.version, '2.0.0')
+  assert.equal(manifest.version, '2.1.0')
+  assert.equal(manifest.version, require('./package.json').version)
+  assert.ok(
+    Buffer.from(files['views/Settings.tsx'])
+      .toString()
+      .includes('红果鉴 ' + manifest.version)
+  )
   assert.ok(WebAssembly.validate(files['sdk/openhongguo.wasm']))
   for (const [file, bytes] of Object.entries(files)) {
     const source = readFileSync(join(root, file))

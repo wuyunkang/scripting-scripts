@@ -1,6 +1,7 @@
 // 匿名目录。字段与频道对照 MyDouyin/internal/hg 及 openhongguo 37a9047。
 import type { AbortSignal } from 'scripting'
 import { appGet, appRequest, hongguo } from './hongguo'
+import { seriesBatch } from './extras_api'
 import { sdkCall, SdkAccessError } from './sdk'
 import { list, mergeDramas, numericID, object, parseDrama, parseJSON, string } from './parse'
 import type { Row } from './parse'
@@ -340,35 +341,75 @@ function dateValid(value: string) {
   const day = new Date(Date.UTC(+value.slice(0, 4), +value.slice(4, 6) - 1, +value.slice(6, 8)))
   return day.toISOString().slice(0, 10).replace(/-/g, '') === value
 }
-function release(row: Row, kind: Kind): PosterItem[] {
+// 与上游上新日历保持一致。首屏不足十二条时最多再拉八页。
+const releaseMinVisible = 12
+const releaseMaxAutoPages = 8
+type ReleaseKind = Exclude<Kind, '全部'>
+const resolvedKinds = new Map<string, ReleaseKind | ''>()
+function rememberKind(id: string, kind: ReleaseKind | '') {
+  if (resolvedKinds.size >= 512) resolvedKinds.delete(resolvedKinds.keys().next().value!)
+  resolvedKinds.set(id, kind)
+}
+
+function release(row: Row) {
   const video = object(row.subscribe_data)
-  const type =
-    string(video, 'content_type') ||
-    string(row, 'content_type') ||
-    string(row, 'detail_schema').match(/[?&]video_content_type=(\d+)/)?.[1]
+  const type = [
+    string(video, 'content_type'),
+    string(row, 'content_type'),
+    string(row, 'detail_schema').match(/[?&]video_content_type=(\d+)(?:[&#]|$)/)?.[1] || ''
+  ].find(value => /^[1-9]\d*$/.test(value))
+  const id = [string(video, 'series_id_str'), string(video, 'series_id'), string(row, 'item_id')].find(validID)
+  if (!id) return []
   // 上线后漫剧是 1004，预告 schema 常用 1007；真人剧对应 1 和 1002。
-  const comic =
-    type === '1004' ||
-    type === '1007' ||
-    (!type && list(row.categories).some(x => typeof x === 'string' && /漫剧|动态漫|动漫|动画|二次元/.test(x)))
-  const label = comic ? '漫剧' : type && type !== '0' ? '真人剧' : '短剧'
-  if (kind !== '全部' && kind !== label) return []
+  const label: ReleaseKind | undefined = type ? (type === '1004' || type === '1007' ? '漫剧' : '真人剧') : undefined
+  if (label) rememberKind(id, label)
   const upcoming = !row.is_online
   return poster(
     {
-      series_id: string(row, 'item_id'),
       title: string(row, 'name'),
       cover: row.cover,
       video_desc: row.item_desc,
-      tags: row.categories,
-      ...video
+      ...video,
+      tags: [...list(row.categories), ...list(video.tags)],
+      series_id_str: id
     },
-    label
-  ).map(item => ({
-    ...item,
-    upcoming,
-    heatNote: upcoming ? string(row, 'expected_rec_text', 'sub_info') || '待上线' : textOf(row.rec_tags)[0]
-  }))
+    label || '短剧'
+  ).map(item => {
+    const comic = [item.category, ...item.tags].some(tag => /漫剧|动态漫|动漫|动画|二次元/.test(tag))
+    return {
+      kind: label || resolvedKinds.get(id) || (comic ? '漫剧' : undefined),
+      item: {
+        ...item,
+        upcoming,
+        heatNote: upcoming ? string(row, 'expected_rec_text', 'sub_info') || '待上线' : textOf(row.rec_tags)[0]
+      }
+    }
+  })
+}
+
+async function releaseItems(entries: Row[], kind: Kind, signal?: AbortSignal) {
+  const results = entries.flatMap(release)
+  if (kind === '全部') return results.map(r => r.item)
+  const ids = [
+    ...new Set(results.filter(r => !r.kind && !resolvedKinds.has(r.item.sourceId)).map(r => r.item.sourceId))
+  ]
+  for (let start = 0; start < ids.length; start += 10) {
+    if (signal?.aborted) throw Error('请求已取消')
+    const batch = ids.slice(start, start + 10)
+    try {
+      const rows = await seriesBatch(batch, signal)
+      if (signal?.aborted) throw Error('请求已取消')
+      const formats = new Map(rows.map(row => [row.drama.sourceId, row.extras.format]))
+      for (const id of batch) {
+        const format = formats.get(id)
+        rememberKind(id, format === '漫剧' || format === '真人剧' ? format : '')
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      // 临时错误不进入缓存。与原项目一致，无法核实的条目先保留在真人剧。
+    }
+  }
+  return results.filter(r => (r.kind || resolvedKinds.get(r.item.sourceId) || '真人剧') === kind).map(r => r.item)
 }
 export async function releases(date: string, kind: Kind, cursor?: Cursor | null, signal?: AbortSignal): Promise<Page> {
   let target = cursor?.date || date
@@ -377,41 +418,43 @@ export async function releases(date: string, kind: Kind, cursor?: Cursor | null,
   let dates: string[] = []
   let next = cursor
   // 稀疏频道可能连续几页没有匹配。保留后续游标，避免无限请求。
-  for (let i = 0; i < 5; i++) {
-    const result = await appGet(
-      '/reading/user/subscribe/list/v1/',
-      {
-        ...login,
-        order_experiment: 'descend',
-        offset: String(next?.offset || 0),
-        active_panel: '5',
-        session_id: next?.session || '',
-        version: '0',
-        gender_type: '2',
-        tab_type: '5',
-        filter_type: 'gender',
-        subscribe_list_opt: '0',
-        tab_style: '2',
-        need_calendar_schema: 'true',
-        ...(target ? { target_date: target } : {})
-      },
-      signal
-    )
-    const data = object(result.data)
-    const calendar = object(data.calendar_schema)
-    if (!dates.length)
-      dates = list(calendar.date_list).filter((x): x is string => typeof x === 'string' && dateValid(x))
-    if (!target && dateValid(string(calendar, 'default_date'))) target = string(calendar, 'default_date')
-    if (!Array.isArray(data.subscribe_items)) throw new Error('上新日历暂不可用')
-    const out = page(
-      data,
-      rows(data.subscribe_items).flatMap(r => release(r, kind)),
-      next
-    )
-    items.push(...out.items)
-    next = out.next
-    if (next) next.date = target
-    if (!next || items.length >= 8 || kind === '全部') break
+  for (let i = 0; i <= releaseMaxAutoPages; i++) {
+    try {
+      const result = await appGet(
+        '/reading/user/subscribe/list/v1/',
+        {
+          ...login,
+          order_experiment: 'descend',
+          offset: String(next?.offset || 0),
+          active_panel: '5',
+          session_id: next?.session || '',
+          version: '0',
+          gender_type: '2',
+          tab_type: '5',
+          filter_type: 'gender',
+          subscribe_list_opt: '0',
+          tab_style: '2',
+          need_calendar_schema: 'true',
+          ...(target ? { target_date: target } : {})
+        },
+        signal
+      )
+      const data = object(result.data)
+      const calendar = object(data.calendar_schema)
+      if (!dates.length)
+        dates = list(calendar.date_list).filter((x): x is string => typeof x === 'string' && dateValid(x))
+      if (!target && dateValid(string(calendar, 'default_date'))) target = string(calendar, 'default_date')
+      if (!Array.isArray(data.subscribe_items)) throw new Error('上新日历暂不可用')
+      const out = page(data, await releaseItems(rows(data.subscribe_items), kind, signal), next)
+      items.push(...out.items)
+      next = out.next
+      if (next) next.date = target
+      if (!next || items.length >= releaseMinVisible || kind === '全部') break
+    } catch (error) {
+      // 仅补页失败时保留已取得的剧集，用户可点「加载更多」从失败页继续。
+      if (signal?.aborted || !items.length || !next) throw error
+      break
+    }
   }
   return { items, actors: [], next: next || null, dates, date: target }
 }
